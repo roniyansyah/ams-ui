@@ -1,0 +1,139 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark, .dark *));
+@theme {
+  --font-sans: var(--font-geist-sans), "SF Pro Display", "Helvetica Neue", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-newsreader), "Lyon Text", "Playfair Display", Georgia, serif;
+  --font-mono: var(--font-geist-mono), "SF Mono", ui-monospace, monospace;
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+}
+
+@layer base {
+  :root {
+    /* Light mode: Warm Monochrome Minimalist */
+    --background: 60 20% 98%;
+    --foreground: 0 0% 7%;
+
+    /* Legacy surface tokens mapped to flat minimalist */
+    --glass-border: 0 0% 92%;
+    --glass-bg: 0 0% 100%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 0 0% 7%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 7%;
+    --primary: 0 0% 7%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 45 14% 95%;
+    --secondary-foreground: 0 0% 7%;
+    --muted: 45 20% 96%;
+    --muted-foreground: 40 2% 37%;
+    --accent: 45 14% 95%;
+    --accent-foreground: 0 0% 7%;
+    --destructive: 1 56% 40%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 0 0% 92%;
+    --input: 60 4% 89%;
+    --ring: 0 0% 7%;
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    /* Dark mode: Neutral Charcoal Minimalist */
+    --background: 240 6% 7%;
+    --foreground: 60 9% 95%;
+
+    /* Legacy surface tokens mapped to flat minimalist */
+    --glass-border: 240 4% 16%;
+    --glass-bg: 240 6% 10%;
+
+    --card: 240 6% 10%;
+    --card-foreground: 60 9% 95%;
+    --popover: 240 6% 10%;
+    --popover-foreground: 60 9% 95%;
+    --primary: 60 9% 95%;
+    --primary-foreground: 0 0% 7%;
+    --secondary: 240 5% 15%;
+    --secondary-foreground: 60 9% 95%;
+    --muted: 240 5% 15%;
+    --muted-foreground: 240 5% 65%;
+    --accent: 240 5% 15%;
+    --accent-foreground: 60 9% 95%;
+    --destructive: 1 68% 58%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 240 4% 16%;
+    --input: 240 4% 16%;
+    --ring: 60 9% 95%;
+  }
+
+  * {
+    border-color: hsl(var(--border));
+  }
+
+  body {
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
+    line-height: 1.6;
+  }
+}
+
+@layer utilities {
+  .surface-flat {
+    background-color: hsl(var(--card));
+    border: 1px solid hsl(var(--border));
+  }
+
+  .glass {
+    background-color: hsl(var(--card));
+    border: 1px solid hsl(var(--border));
+  }
+
+  .glass-dark {
+    background-color: hsl(var(--card));
+    border: 1px solid hsl(var(--border));
+  }
+
+  .text-gradient {
+    color: hsl(var(--foreground));
+  }
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+.dark::view-transition-old(root) {
+  z-index: 9999;
+}
+
+.dark::view-transition-new(root) {
+  z-index: 1;
+}
