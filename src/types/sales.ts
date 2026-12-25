@@ -23,6 +23,7 @@ export interface ProgramTag {
   id: number;
   code: string;
   name: string;
+  group?: string | null;
   description?: string | null;
   sort_order?: number;
   is_active?: boolean;
@@ -189,7 +190,10 @@ export interface Program {
   description?: string | null;
   thumbnail_url?: string | null;
   cover_url?: string | null;
+  original_price?: string | null;
   base_price: string;
+  category_type?: 'Core' | 'Chapter' | 'Partnership' | string | null;
+  delivery_mode?: 'Daring' | 'Luring' | string | null;
   currency: 'IDR';
   visibility: ProgramVisibility;
   status: ProgramStatus;
@@ -270,6 +274,13 @@ export interface Order {
   id: number;
   user_id: number;
   status: 'pending' | 'paid' | 'failed' | 'expired';
+  subtotal?: string;
+  discount_amount?: string;
+  promo_code?: string | null;
+  payment_fee?: string;
+  payment_channel?: string | null;
+  payment_channel_name?: string | null;
+  notes?: string | null;
   total: string;
   currency: 'IDR';
   payment_provider?: string | null;
@@ -289,6 +300,9 @@ export interface CreateOrderPayload {
     quantity: 1;
   }>;
   payment_provider?: string;
+  payment_channel?: string;
+  promo_code?: string;
+  notes?: string;
 }
 
 export interface PaginatedResponse<T> {

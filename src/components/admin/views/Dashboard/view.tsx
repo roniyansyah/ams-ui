@@ -96,7 +96,7 @@ export default function DashboardView() {
                       fontSize={12} 
                       tickLine={false} 
                       axisLine={false} 
-                      tickFormatter={(value) =>`Rp${value}`} 
+                      tickFormatter={(value: any) =>`Rp${value}`} 
                     />
                     <Tooltip 
                       cursor={{ fill:'hsl(var(--muted) / 0.6)' }}

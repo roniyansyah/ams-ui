@@ -35,6 +35,8 @@ import { Button } from '@/components/ui/button';
 import { motion, useScroll, useMotionValueEvent } from 'framer-motion';
 import { ModeToggle } from '../mode-toggle';
 import { useMenuStore } from '@/store/useMenuStore';
+import { useCartStore } from '@/store/useCartStore';
+import { CartDrawer } from '@/components/programs/CartDrawer';
 import { cn } from '@/lib/utils';
 
 const iconMap: Record<string, any> = {
@@ -59,6 +61,17 @@ const TopBar = () => {
   const { user, logout, isAuthenticated } = useAuthStore();
   const [scrolled, setScrolled] = useState(false);
   const [hidden, setHidden] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  const cartItems = useCartStore((s) => s.items);
+  const storeCartItems = useCartStore((s) => s.storeItems);
+  const setCartOpen = useCartStore((s) => s.setOpen);
+  const storeQty = storeCartItems.reduce((sum, item) => sum + item.quantity, 0);
+  const cartCount = mounted ? cartItems.length + storeQty : 0;
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const { scrollY } = useScroll();
 
@@ -313,23 +326,28 @@ const TopBar = () => {
             </div>
           </div> */}
 
-          {/* 3. Shopping Cart (Sesuai wireframe - icon Troli) */}
+          {/* 3. Shopping Cart (terhubung ke Keranjang Program + badge jumlah item) */}
           <div className="relative group">
             <Button
+              type="button"
               variant="ghost"
               size="icon"
-              asChild
+              onClick={() => setCartOpen(true)}
+              aria-label={cartCount > 0 ? `Keranjang (${cartCount} item)` : 'Keranjang'}
               className={cn(
-                'rounded-xl size-10 text-muted-foreground hover:text-primary hover:bg-muted/60 transition-colors',
-                pathname === '/store' && 'text-primary bg-primary/10'
+                'relative rounded-xl size-10 text-muted-foreground hover:text-primary hover:bg-muted/60 transition-colors',
+                cartCount > 0 && 'text-foreground'
               )}
             >
-              <Link href="/store" aria-label="Store / Keranjang">
-                <ShoppingCart className="size-5" />
-              </Link>
+              <ShoppingCart className="size-5" />
+              {cartCount > 0 && (
+                <span className="absolute right-1 top-1 inline-flex min-w-[18px] h-[18px] items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold leading-none tabular-nums text-primary-foreground">
+                  {cartCount > 99 ? '99+' : cartCount}
+                </span>
+              )}
             </Button>
             <div className="hidden md:block absolute top-full mt-2 left-1/2 -translate-x-1/2 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:translate-y-0 translate-y-1 transition-all duration-150 z-50 whitespace-nowrap bg-popover text-popover-foreground text-xs font-medium px-2.5 py-1 rounded-md border border-border">
-              Store & Keranjang
+              Keranjang{cartCount > 0 ? ` (${cartCount})` : ''}
             </div>
           </div>
 
@@ -422,6 +440,7 @@ const TopBar = () => {
           )}
         </div>
       </div>
+      <CartDrawer />
     </motion.header>
   );
 };

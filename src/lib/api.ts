@@ -108,7 +108,7 @@ api.get = function <T = any, R = AxiosResponse<T>, D = any>(
     inflightGets.set(key, promise);
   }
 
-  return promise;
+  return promise as Promise<R>;
 };
 
 /**
@@ -329,6 +329,11 @@ export const apiClient = {
   sales: {
     getPrograms: async (params?: any) => {
       const response = await api.get<ApiResponse<Program[]>>('/programs', { params });
+      return response.data;
+    },
+
+    getProgramTags: async () => {
+      const response = await api.get<ApiResponse<ProgramTag[]>>('/programs/tags');
       return response.data;
     },
 
@@ -1425,12 +1430,16 @@ export const apiClient = {
     },
     checkout: async (data: {
       items: Array<{ product_id: number; quantity: number }>;
-      payment_method: 'points' | 'cash' | 'mixed';
+      payment_method: 'points' | 'cash' | 'mixed' | 'manual' | 'duitku';
+      payment_channel?: string;
+      shipping_method?: string;
       shipping_name: string;
       shipping_phone: string;
       shipping_address: string;
       shipping_city?: string;
       shipping_postal_code?: string;
+      promo_code?: string;
+      shipping_voucher_code?: string;
       notes?: string;
     }) => {
       const response = await api.post<ApiResponse<any>>('/store/orders', data);
@@ -1442,6 +1451,79 @@ export const apiClient = {
     },
     orderDetail: async (id: number) => {
       const response = await api.get<ApiResponse<any>>(`/store/orders/${id}`);
+      return response.data;
+    },
+  },
+
+  // Unified Checkout Config & Voucher Validation (Public + Private)
+  checkout: {
+    getConfig: async (scope: 'program' | 'store' | 'all' = 'all') => {
+      const response = await api.get<ApiResponse<{
+        payment_gateway: { manual_enabled: boolean; duitku_enabled: boolean; duitku_mode: string };
+        payment_methods: Array<{
+          code: string;
+          name: string;
+          group: 'manual' | 'duitku';
+          provider: string;
+          category: string;
+          description: string;
+          fee: number;
+          enabled: boolean;
+          sort_order: number;
+        }>;
+        public_promo_vouchers: Array<{
+          id: number;
+          code: string;
+          title: string;
+          description: string;
+          type: 'promo' | 'shipping';
+          visibility: 'public' | 'private';
+          applies_to: 'all' | 'program' | 'store';
+          discount_type: 'percent' | 'fixed';
+          discount_value: number;
+          max_discount?: number | null;
+          min_purchase?: number;
+        }>;
+        public_shipping_vouchers: Array<{
+          id: number;
+          code: string;
+          title: string;
+          description: string;
+          type: 'promo' | 'shipping';
+          visibility: 'public' | 'private';
+          applies_to: 'all' | 'program' | 'store';
+          discount_type: 'percent' | 'fixed';
+          discount_value: number;
+          max_discount?: number | null;
+          min_purchase?: number;
+        }>;
+        shipping_options: Array<{
+          code: string;
+          name: string;
+          eta: string;
+          cost: number;
+        }>;
+      }>>('/checkout/config', { params: { scope } });
+      return response.data;
+    },
+    validateVoucher: async (payload: {
+      code: string;
+      type: 'promo' | 'shipping';
+      scope: 'program' | 'store' | 'all';
+      subtotal: number;
+      shipping_cost?: number;
+    }) => {
+      const response = await api.post<ApiResponse<{
+        code: string;
+        title: string;
+        description: string;
+        type: 'promo' | 'shipping';
+        visibility: 'public' | 'private';
+        applies_to: 'all' | 'program' | 'store';
+        discount_type: 'percent' | 'fixed';
+        discount_value: number;
+        discount_amount: number;
+      }>>('/checkout/validate-voucher', payload);
       return response.data;
     },
   },

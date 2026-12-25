@@ -171,5 +171,5 @@ function ExamStartContent({ params }: { params: Promise<{ packageId: string }> }
 }
 
 export default function ExamStartPage(props: { params: Promise<{ packageId: string }> }) {
-  return <Suspense fallback={<PageLoader message="Memuat detail ujian…" />}><ExamStartContent {...props} /></Suspense>;
+  return <Suspense fallback={<PageLoader message="Memuat detail ujian…" />}><ExamStartContent params={props.params} /></Suspense>;
 }
