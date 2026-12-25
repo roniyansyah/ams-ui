@@ -108,7 +108,7 @@ api.get = function <T = any, R = AxiosResponse<T>, D = any>(
     inflightGets.set(key, promise);
   }
 
-  return promise;
+  return promise as Promise<R>;
 };
 
 /**
