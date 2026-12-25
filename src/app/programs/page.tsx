@@ -1,42 +1,713 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  RotateCcw,
+  Search,
+  Tag,
+  X,
+} from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
 import ProgramCard from '@/components/programs/ProgramCard';
 import { ProgramCardSkeleton } from '@/components/programs/ProgramCardSkeleton';
+import {
+  CategoryFilterContent,
+  TagFilterContent,
+  getGroupTone,
+} from '@/components/programs/ProgramFilterGroups';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { PaginationControls } from '@/components/ui/pagination-controls';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { ViewToggle, type ViewMode } from '@/components/ui/view-toggle';
+import { apiClient } from '@/lib/api';
 import { useSalesStore } from '@/store/useSalesStore';
+import type { ProgramTag } from '@/types/sales';
+
+const PAGE_SIZE_OPTIONS = [6, 10, 12, 20, 50] as const;
+
+type FloatingPanelKey = 'A' | 'B' | 'C' | null;
 
 export default function ProgramsPage() {
   const { programs, fetchPrograms, isLoading, error } = useSalesStore();
+
+  const [dbTags, setDbTags] = useState<ProgramTag[]>([]);
   const [search, setSearch] = useState('');
-  const [tag, setTag] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [selectedMode, setSelectedMode] = useState<string | null>(null);
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+
   const [view, setView] = useState<ViewMode>('grid');
   const [page, setPage] = useState(1);
-  const perPage = 8;
+  const [perPage, setPerPage] = useState<number>(10);
 
-  useEffect(() => { void fetchPrograms(); }, [fetchPrograms]);
-  const tags = useMemo(() => Array.from(new Map(programs.flatMap((program) => program.tags ?? []).map((item) => [item.code, item])).values()), [programs]);
-  const normalized = search.trim().toLocaleLowerCase('id-ID');
-  const filtered = programs.filter((program) => (!normalized || [program.name, program.short_description ?? '', ...(program.tags?.map((item) => item.name) ?? [])].some((value) => value.toLocaleLowerCase('id-ID').includes(normalized))) && (!tag || program.tags?.some((item) => item.code === tag)));
-  const paginated = filtered.slice((page - 1) * perPage, page * perPage);
+  // Unified bottom-left floating panels: A = Search, B = Kategori & Mode, C = Tag Database
+  const [openPanel, setOpenPanel] = useState<FloatingPanelKey>(null);
 
-  useEffect(() => setPage(1), [search, tag]);
+  const resultsRef = useRef<HTMLDivElement | null>(null);
+  const floatingDockRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Fetch programs and grouped Layer-2 tags directly from database API
+  useEffect(() => {
+    void fetchPrograms();
+    let active = true;
+    apiClient.sales
+      .getProgramTags()
+      .then((res) => {
+        if (active && Array.isArray(res?.data)) {
+          setDbTags(res.data);
+        }
+      })
+      .catch(() => {
+        // Fallback smoothly to tags embedded on programs
+      });
+    return () => {
+      active = false;
+    };
+  }, [fetchPrograms]);
+
+  // Auto-focus search input when Panel A opens
+  useEffect(() => {
+    if (openPanel === 'A') {
+      const id = window.setTimeout(() => searchInputRef.current?.focus(), 80);
+      return () => window.clearTimeout(id);
+    }
+  }, [openPanel]);
+
+  // Close open floating panel on outside pointer or Escape key
+  useEffect(() => {
+    if (!openPanel) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (floatingDockRef.current && !floatingDockRef.current.contains(event.target as Node)) {
+        setOpenPanel(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenPanel(null);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openPanel]);
+
+  // Combine database-indexed tags with any additional tags embedded on programs
+  const tags = useMemo(() => {
+    const map = new Map<string, ProgramTag>();
+    dbTags.forEach((item) => {
+      if (item?.code) map.set(item.code, item);
+    });
+    programs.forEach((program) => {
+      (program.tags ?? []).forEach((item) => {
+        if (item?.code && !map.has(item.code)) map.set(item.code, item);
+      });
+    });
+    return Array.from(map.values());
+  }, [dbTags, programs]);
+
+  const activeTagObj = useMemo(
+    () => (selectedTag ? tags.find((t) => t.code === selectedTag) ?? null : null),
+    [tags, selectedTag]
+  );
+
+  const normalizedSearch = search.trim().toLocaleLowerCase('id-ID');
+
+  const filtered = useMemo(() => {
+    return programs.filter((program) => {
+      const matchesSearch =
+        !normalizedSearch ||
+        [
+          program.name,
+          program.short_description ?? '',
+          program.category_type ?? '',
+          program.delivery_mode ?? '',
+          ...(program.tags?.map((item) => item.name) ?? []),
+        ].some((value) => value.toLocaleLowerCase('id-ID').includes(normalizedSearch));
+
+      const matchesCategory =
+        !selectedCategory ||
+        String(program.category_type ?? '').toLowerCase() === selectedCategory.toLowerCase();
+
+      const matchesMode =
+        !selectedMode ||
+        String(program.delivery_mode ?? '').toLowerCase() === selectedMode.toLowerCase();
+
+      const matchesTag =
+        !selectedTag || program.tags?.some((item) => item.code === selectedTag);
+
+      return matchesSearch && matchesCategory && matchesMode && matchesTag;
+    });
+  }, [programs, normalizedSearch, selectedCategory, selectedMode, selectedTag]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
+  const safePage = Math.min(page, totalPages);
+  const startIndex = (safePage - 1) * perPage;
+  const endIndex = Math.min(startIndex + perPage, filtered.length);
+  const paginated = filtered.slice(startIndex, endIndex);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, selectedCategory, selectedMode, selectedTag, perPage]);
+
+  const searchActive = Boolean(search.trim());
+  const kategoriActiveCount = (selectedCategory ? 1 : 0) + (selectedMode ? 1 : 0);
+  const tagActiveCount = selectedTag ? 1 : 0;
+  const hasAnyFilter = searchActive || kategoriActiveCount > 0 || tagActiveCount > 0;
+
+  const resetAllFilters = () => {
+    setSearch('');
+    setSelectedCategory(null);
+    setSelectedMode(null);
+    setSelectedTag(null);
+    setOpenPanel(null);
+  };
+
+  const handlePageChange = (nextPage: number) => {
+    const clamped = Math.max(1, Math.min(nextPage, totalPages));
+    setPage(clamped);
+    if (resultsRef.current) {
+      const top = resultsRef.current.getBoundingClientRect().top + window.scrollY - 96;
+      window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    }
+  };
+
+  const visiblePageNumbers = useMemo(() => {
+    const pages: number[] = [];
+    const windowStart = Math.max(1, safePage - 2);
+    const windowEnd = Math.min(totalPages, windowStart + 4);
+    for (let p = windowStart; p <= windowEnd; p += 1) {
+      pages.push(p);
+    }
+    return pages;
+  }, [safePage, totalPages]);
+
+  const toggleCategory = (cat: string) => {
+    setSelectedCategory((prev) => (prev === cat ? null : cat));
+  };
+
+  const toggleMode = (mode: string) => {
+    setSelectedMode((prev) => (prev === mode ? null : mode));
+  };
+
+  const typeTone = getGroupTone('Tipe Program');
+  const modeTone = getGroupTone('Mode Belajar');
+  const activeTagTone = activeTagObj
+    ? getGroupTone(activeTagObj.group?.trim() || 'Tag Lainnya')
+    : getGroupTone('Tag Lainnya');
 
   return (
-    <main className="mx-auto w-full max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
-      <header className="mx-auto max-w-3xl text-center"><p className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-primary">Program catalog</p><h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">Temukan Program yang tepat</h1><p className="mt-4 text-zinc-500">Pilih Program modular berdasarkan fokus belajar Anda. Akses yang diperoleh akan tampil otomatis di Workspace.</p></header>
-      <section className="sticky top-20 z-20 mx-auto my-8 grid max-w-5xl gap-4 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-950 lg:grid-cols-[1fr_auto] lg:items-center">
-        <div className="relative"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-400" /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari nama Program atau tag" className="min-h-11 pl-9" /></div>
-        <div className="flex gap-2 overflow-x-auto pb-1"><Button size="sm" className="min-h-11 shrink-0" variant={tag === null ? 'default' : 'outline'} onClick={() => setTag(null)}>Semua</Button>{tags.map((item) => <Button key={item.code} size="sm" className="min-h-11 shrink-0" variant={tag === item.code ? 'default' : 'outline'} onClick={() => setTag(item.code)}>{item.name}</Button>)}</div>
-      </section>
-      <div className="mb-5 flex items-center justify-between"><p className="text-sm text-zinc-500">{filtered.length} Program tersedia</p><ViewToggle view={view} onViewChange={setView} /></div>
-      {error && <div role="alert" className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}
-      {isLoading && programs.length === 0 ? <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">{[1, 2, 3, 4].map((item) => <ProgramCardSkeleton key={item} />)}</div> : paginated.length ? <div className={view === 'grid' ? 'grid gap-5 sm:grid-cols-2 lg:grid-cols-4' : 'grid gap-4'}>{paginated.map((program, index) => <ProgramCard key={program.id} program={program} index={index} layout={view} />)}</div> : <div className="grid min-h-72 place-items-center rounded-2xl border border-dashed text-center"><div><Search className="mx-auto mb-3 size-8 text-zinc-400" /><h2 className="font-semibold">Program tidak ditemukan</h2><p className="mt-1 text-sm text-zinc-500">Ubah kata kunci atau filter tag.</p></div></div>}
-      {filtered.length > perPage && <div className="mt-8"><PaginationControls currentPage={page} lastPage={Math.ceil(filtered.length / perPage)} total={filtered.length} from={(page - 1) * perPage + 1} to={Math.min(page * perPage, filtered.length)} onPageChange={setPage} itemLabel="program" isLoading={isLoading} /></div>}
+    <main className="mx-auto w-full max-w-7xl px-4 pb-44 pt-8 sm:px-6 md:pb-24 md:pt-12 lg:px-8">
+      {/* Header */}
+      <header className="mx-auto max-w-3xl text-center">
+        <p className="mb-2 text-xs font-medium tracking-wide text-muted-foreground">
+          Katalog Program Arkanin
+        </p>
+        <h1 className="text-balance text-3xl font-semibold tracking-tight text-foreground sm:text-4xl lg:text-5xl">
+          Temukan Program yang tepat
+        </h1>
+        <p className="mt-3 text-sm leading-relaxed text-muted-foreground sm:mt-4 sm:text-base">
+          Pilih Program modular berdasarkan fokus belajar Anda. Akses yang diperoleh akan tampil otomatis di Workspace.
+        </p>
+      </header>
+
+      {/* Catalog Toolbar + Active Filter Summary Chips (cards start cleanly right below) */}
+      <div
+        ref={resultsRef}
+        className="mb-5 mt-8 flex flex-col gap-3 border-b border-border/70 pb-4 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+          <p className="text-muted-foreground tabular-nums">
+            <span className="font-semibold text-foreground">{filtered.length}</span> program tersedia
+          </p>
+
+          {searchActive && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+            >
+              <Search className="size-3 text-muted-foreground" />
+              <span className="max-w-[160px] truncate">{search.trim()}</span>
+              <X className="size-3 opacity-70" />
+            </button>
+          )}
+
+          {selectedCategory && (
+            <button
+              type="button"
+              onClick={() => setSelectedCategory(null)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${typeTone.idle}`}
+            >
+              <span className={`size-1.5 rounded-[1px] ${typeTone.marker}`} aria-hidden="true" />
+              <span>{selectedCategory}</span>
+              <X className="size-3 opacity-70" />
+            </button>
+          )}
+
+          {selectedMode && (
+            <button
+              type="button"
+              onClick={() => setSelectedMode(null)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${modeTone.idle}`}
+            >
+              <span className={`size-1.5 rounded-[1px] ${modeTone.marker}`} aria-hidden="true" />
+              <span>{selectedMode}</span>
+              <X className="size-3 opacity-70" />
+            </button>
+          )}
+
+          {activeTagObj && (
+            <button
+              type="button"
+              onClick={() => setSelectedTag(null)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${activeTagTone.idle}`}
+            >
+              <span className={`size-1.5 rounded-[1px] ${activeTagTone.marker}`} aria-hidden="true" />
+              <span>{activeTagObj.name}</span>
+              <X className="size-3 opacity-70" />
+            </button>
+          )}
+
+          {hasAnyFilter && (
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="inline-flex items-center gap-1 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+            >
+              <RotateCcw className="size-3" />
+              Reset
+            </button>
+          )}
+        </div>
+
+        <div className="shrink-0 self-end sm:self-auto">
+          <ViewToggle view={view} onViewChange={setView} />
+        </div>
+      </div>
+
+      {/* Error Notice */}
+      {error && (
+        <div
+          role="alert"
+          className="mb-6 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive"
+        >
+          {error}
+        </div>
+      )}
+
+      {/* Program Cards Grid / List */}
+      {isLoading && programs.length === 0 ? (
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {[1, 2, 3, 4, 5, 6, 7, 8].map((item) => (
+            <ProgramCardSkeleton key={item} />
+          ))}
+        </div>
+      ) : paginated.length > 0 ? (
+        <div
+          className={
+            view === 'grid'
+              ? 'grid gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4'
+              : 'grid gap-2.5 sm:gap-3'
+          }
+        >
+          {paginated.map((program, index) => (
+            <ProgramCard
+              key={program.id}
+              program={program}
+              index={index}
+              layout={view}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="grid min-h-72 place-items-center rounded-2xl border border-dashed border-border bg-card/50 p-6 text-center">
+          <div>
+            <Search className="mx-auto mb-3 size-8 text-muted-foreground" />
+            <h2 className="text-base font-semibold text-foreground">
+              Program tidak ditemukan
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Buka panel kiri bawah untuk mengubah pencarian, kategori, atau tag.
+            </p>
+            {hasAnyFilter && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={resetAllFilters}
+                className="mt-4 min-h-10"
+              >
+                <RotateCcw className="mr-2 size-4" />
+                Reset semua filter
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Pagination (Default 10, Adjustable per-page, Prev/Next, Mobile-Friendly) */}
+      {filtered.length > 0 && (
+        <nav
+          aria-label="Navigasi halaman katalog program"
+          className="mt-8 flex flex-col gap-4 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between md:pl-16"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-start">
+            <p className="text-xs text-muted-foreground tabular-nums sm:text-sm">
+              Menampilkan <span className="font-medium text-foreground">{startIndex + 1}</span>–
+              <span className="font-medium text-foreground">{endIndex}</span> dari{' '}
+              <span className="font-medium text-foreground">{filtered.length}</span> program
+            </p>
+
+            <div className="flex items-center gap-2">
+              <span className="whitespace-nowrap text-xs text-muted-foreground">Per halaman:</span>
+              <Select
+                value={String(perPage)}
+                onValueChange={(value) => setPerPage(Number(value))}
+              >
+                <SelectTrigger
+                  aria-label="Jumlah program per halaman"
+                  className="h-9 w-[76px] bg-card text-xs tabular-nums"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="border-border bg-popover text-popover-foreground">
+                  {PAGE_SIZE_OPTIONS.map((size) => (
+                    <SelectItem key={size} value={String(size)} className="text-xs tabular-nums">
+                      {size}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={safePage <= 1 || isLoading}
+              onClick={() => handlePageChange(safePage - 1)}
+              className="min-h-11 gap-1 px-3.5 text-xs sm:min-h-9"
+            >
+              <ChevronLeft className="size-4" />
+              Prev
+            </Button>
+
+            <span className="px-2 text-xs font-medium text-muted-foreground tabular-nums sm:hidden">
+              Hal {safePage} / {totalPages}
+            </span>
+
+            <div className="hidden items-center gap-1 sm:flex">
+              {visiblePageNumbers.map((pageNum) => {
+                const isActive = pageNum === safePage;
+                return (
+                  <Button
+                    key={pageNum}
+                    type="button"
+                    variant={isActive ? 'default' : 'outline'}
+                    size="icon"
+                    disabled={isLoading}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => handlePageChange(pageNum)}
+                    className="size-9 text-xs tabular-nums"
+                  >
+                    {pageNum}
+                  </Button>
+                );
+              })}
+            </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={safePage >= totalPages || isLoading}
+              onClick={() => handlePageChange(safePage + 1)}
+              className="min-h-11 gap-1 px-3.5 text-xs sm:min-h-9"
+            >
+              Next
+              <ChevronRight className="size-4" />
+            </Button>
+          </div>
+        </nav>
+      )}
+
+      {/* Mobile backdrop only when a panel is open */}
+      <AnimatePresence>
+        {openPanel && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[1px] md:hidden"
+            aria-hidden="true"
+            onClick={() => setOpenPanel(null)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* UNIFIED Bottom-Left Floating Side Panels A (Search), B (Kategori), C (Tag) — Mobile & Desktop */}
+      <div
+        ref={floatingDockRef}
+        aria-label="Panel pencarian dan filter mengambang"
+        className="fixed bottom-[76px] left-3 z-40 md:bottom-6 md:left-6"
+      >
+        {/* Expanded Panel: opens ABOVE rail on mobile, BESIDE rail on desktop */}
+        <AnimatePresence>
+          {openPanel && (
+            <motion.div
+              key={openPanel}
+              initial={{ opacity: 0, y: 10, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.97 }}
+              transition={{ duration: 0.16 }}
+              className={`absolute bottom-full left-0 mb-2.5 max-h-[54vh] overflow-y-auto rounded-2xl border border-border bg-card/98 p-4 shadow-xl backdrop-blur-md md:bottom-0 md:left-full md:mb-0 md:ml-3 md:max-h-[70vh] ${
+                openPanel === 'A'
+                  ? 'w-[calc(100vw-24px)] md:w-[340px]'
+                  : openPanel === 'B'
+                    ? 'w-[calc(100vw-24px)] md:w-[360px]'
+                    : 'w-[calc(100vw-24px)] md:w-[440px]'
+              }`}
+            >
+              {/* Panel Header */}
+              <div className="mb-3 flex items-center justify-between gap-2 border-b border-border pb-2.5">
+                <div className="flex items-center gap-2">
+                  {openPanel === 'A' && <Search className="size-4 text-primary" />}
+                  {openPanel === 'B' && (
+                    <Layers className="size-4 text-indigo-600 dark:text-indigo-400" />
+                  )}
+                  {openPanel === 'C' && (
+                    <Tag className="size-4 text-amber-600 dark:text-amber-400" />
+                  )}
+                  <span className="text-sm font-semibold text-foreground">
+                    {openPanel === 'A'
+                      ? 'Panel A · Cari Program'
+                      : openPanel === 'B'
+                        ? 'Panel B · Kategori & Mode'
+                        : 'Panel C · Tag per Kelompok'}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {((openPanel === 'A' && searchActive) ||
+                    (openPanel === 'B' && kategoriActiveCount > 0) ||
+                    (openPanel === 'C' && tagActiveCount > 0)) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (openPanel === 'A') setSearch('');
+                        else if (openPanel === 'B') {
+                          setSelectedCategory(null);
+                          setSelectedMode(null);
+                        } else {
+                          setSelectedTag(null);
+                        }
+                      }}
+                      className="rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      Reset
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setOpenPanel(null)}
+                    aria-label="Tutup panel"
+                    className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <X className="size-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Panel Body */}
+              {openPanel === 'A' && (
+                <div className="space-y-3">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      ref={searchInputRef}
+                      value={search}
+                      onChange={(event) => setSearch(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') setOpenPanel(null);
+                      }}
+                      placeholder="Ketik nama program, topik, atau tag..."
+                      className="min-h-11 bg-background pl-9 pr-9 text-sm"
+                    />
+                    {search && (
+                      <button
+                        type="button"
+                        onClick={() => setSearch('')}
+                        aria-label="Hapus kata kunci"
+                        className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="size-4" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span className="tabular-nums">{filtered.length} program cocok</span>
+                    <button
+                      type="button"
+                      onClick={() => setOpenPanel(null)}
+                      className="font-medium text-foreground underline underline-offset-2"
+                    >
+                      Lihat hasil
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {openPanel === 'B' && (
+                <CategoryFilterContent
+                  selectedCategory={selectedCategory}
+                  selectedMode={selectedMode}
+                  onToggleCategory={toggleCategory}
+                  onToggleMode={toggleMode}
+                />
+              )}
+
+              {openPanel === 'C' && (
+                <TagFilterContent
+                  tags={tags}
+                  selectedTag={selectedTag}
+                  onSelectTag={(code) => {
+                    setSelectedTag(code);
+                    setOpenPanel(null);
+                  }}
+                />
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Aligned vertical icon-only trigger stack: expands label on hover (desktop) or when open/tapped (mobile) */}
+        <div className="flex flex-col items-start gap-2">
+          {/* Panel A: Search */}
+          <button
+            type="button"
+            onClick={() => setOpenPanel((prev) => (prev === 'A' ? null : 'A'))}
+            aria-expanded={openPanel === 'A'}
+            aria-label="Cari program"
+            title="Cari program"
+            className={`group relative flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              openPanel === 'A' || searchActive
+                ? 'border-primary bg-primary text-primary-foreground'
+                : 'border-border bg-card/95 text-foreground hover:bg-card'
+            }`}
+          >
+            {openPanel === 'A' ? (
+              <X className="size-4 shrink-0" />
+            ) : (
+              <Search className="size-4 shrink-0" />
+            )}
+            <span
+              className={`overflow-hidden whitespace-nowrap transition-all duration-200 ${
+                openPanel === 'A'
+                  ? 'ml-2 max-w-[90px] opacity-100'
+                  : 'ml-0 max-w-0 opacity-0 md:group-hover:ml-2 md:group-hover:max-w-[90px] md:group-hover:opacity-100'
+              }`}
+            >
+              Cari
+            </span>
+            {searchActive && (
+              <span
+                className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-card bg-emerald-500"
+                aria-label="Pencarian aktif"
+              />
+            )}
+          </button>
+
+          {/* Panel B: Kategori & Mode */}
+          <button
+            type="button"
+            onClick={() => setOpenPanel((prev) => (prev === 'B' ? null : 'B'))}
+            aria-expanded={openPanel === 'B'}
+            aria-label="Filter kategori dan mode"
+            title="Filter kategori & mode"
+            className={`group relative flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              openPanel === 'B' || kategoriActiveCount > 0
+                ? 'border-indigo-600 bg-indigo-600 text-white dark:border-indigo-500 dark:bg-indigo-500'
+                : 'border-border bg-card/95 text-foreground hover:bg-card'
+            }`}
+          >
+            {openPanel === 'B' ? (
+              <X className="size-4 shrink-0" />
+            ) : (
+              <Layers className="size-4 shrink-0" />
+            )}
+            <span
+              className={`overflow-hidden whitespace-nowrap transition-all duration-200 ${
+                openPanel === 'B'
+                  ? 'ml-2 max-w-[90px] opacity-100'
+                  : 'ml-0 max-w-0 opacity-0 md:group-hover:ml-2 md:group-hover:max-w-[90px] md:group-hover:opacity-100'
+              }`}
+            >
+              Kategori
+            </span>
+            {kategoriActiveCount > 0 && (
+              <span
+                className="absolute -right-1 -top-1 inline-flex size-[18px] items-center justify-center rounded-full border-2 border-card bg-indigo-700 text-[10px] font-bold text-white tabular-nums dark:bg-white dark:text-indigo-700"
+                aria-label={`${kategoriActiveCount} filter kategori aktif`}
+              >
+                {kategoriActiveCount}
+              </span>
+            )}
+          </button>
+
+          {/* Panel C: Tag Database */}
+          <button
+            type="button"
+            onClick={() => setOpenPanel((prev) => (prev === 'C' ? null : 'C'))}
+            aria-expanded={openPanel === 'C'}
+            aria-label="Filter tag database"
+            title="Filter tag per kelompok"
+            className={`group relative flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              openPanel === 'C' || tagActiveCount > 0
+                ? 'border-amber-600 bg-amber-600 text-white dark:border-amber-500 dark:bg-amber-500 dark:text-zinc-950'
+                : 'border-border bg-card/95 text-foreground hover:bg-card'
+            }`}
+          >
+            {openPanel === 'C' ? (
+              <X className="size-4 shrink-0" />
+            ) : (
+              <Tag className="size-4 shrink-0" />
+            )}
+            <span
+              className={`overflow-hidden whitespace-nowrap transition-all duration-200 ${
+                openPanel === 'C'
+                  ? 'ml-2 max-w-[90px] opacity-100'
+                  : 'ml-0 max-w-0 opacity-0 md:group-hover:ml-2 md:group-hover:max-w-[90px] md:group-hover:opacity-100'
+              }`}
+            >
+              Tag
+            </span>
+            {tagActiveCount > 0 && (
+              <span
+                className="absolute -right-1 -top-1 inline-flex size-[18px] items-center justify-center rounded-full border-2 border-card bg-amber-800 text-[10px] font-bold text-white tabular-nums dark:bg-zinc-950 dark:text-amber-400"
+                aria-label={`${tagActiveCount} tag aktif`}
+              >
+                {tagActiveCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
     </main>
   );
 }

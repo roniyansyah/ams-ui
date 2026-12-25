@@ -16,13 +16,28 @@ import { alertActions } from '@/store/useAlertStore';
 
 interface EnrollmentCodeModalProps {
   trigger?: React.ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  programName?: string | null;
 }
 
-export function EnrollmentCodeModal({ trigger }: EnrollmentCodeModalProps) {
+export function EnrollmentCodeModal({
+  trigger,
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
+  programName,
+}: EnrollmentCodeModalProps) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
   const [code, setCode] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : internalOpen;
+  const setOpen = (next: boolean) => {
+    if (!isControlled) setInternalOpen(next);
+    controlledOnOpenChange?.(next);
+  };
 
   const handleRedeem = async () => {
     const trimmed = code.trim();
@@ -50,23 +65,27 @@ export function EnrollmentCodeModal({ trigger }: EnrollmentCodeModalProps) {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        {trigger ?? (
-          <Button variant="outline" size="sm" className="gap-2">
-            <Gift className="size-4" />
-            Punya Kode Pendaftaran?
-          </Button>
-        )}
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
+      {!isControlled && (
+        <DialogTrigger asChild>
+          {trigger ?? (
+            <Button variant="outline" size="sm" className="gap-2">
+              <Gift className="size-4" />
+              Punya Kode Pendaftaran?
+            </Button>
+          )}
+        </DialogTrigger>
+      )}
+      <DialogContent className="border-border bg-card text-card-foreground sm:max-w-md sm:rounded-2xl">
         <DialogHeader>
           <DialogTitle>Klaim Kode Pendaftaran</DialogTitle>
           <DialogDescription>
-            Masukkan kode pendaftaran (enrollment code) yang Anda miliki untuk mengakses program secara gratis.
+            {programName
+              ? `Masukkan enrollment code untuk membuka akses ${programName} di Workspace.`
+              : 'Masukkan kode pendaftaran (enrollment code) yang Anda miliki untuk mengakses program secara gratis.'}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 py-2">
-          <Label htmlFor="enrollment-code">Kode Pendaftaran</Label>
+          <Label htmlFor="enrollment-code">Enrollment Code</Label>
           <Input
             id="enrollment-code"
             placeholder="Contoh: ARKANIN2026"
@@ -74,11 +93,28 @@ export function EnrollmentCodeModal({ trigger }: EnrollmentCodeModalProps) {
             onChange={(e) => setCode(e.target.value.toUpperCase())}
             onKeyDown={(e) => { if (e.key === 'Enter' && code.trim()) void handleRedeem(); }}
             disabled={loading}
+            className="min-h-11 bg-background font-mono uppercase tracking-wide"
             autoFocus
           />
+          <p className="text-[11px] text-muted-foreground">
+            Contoh kode simulasi: <span className="font-mono font-medium text-foreground">ARKANIN2026</span> atau <span className="font-mono font-medium text-foreground">TRYOUTGRATIS</span>
+          </p>
         </div>
-        <DialogFooter>
-          <Button onClick={() => void handleRedeem()} disabled={loading || !code.trim()}>
+        <DialogFooter className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setOpen(false)}
+            disabled={loading}
+            className="min-h-11 sm:min-h-10"
+          >
+            Batal
+          </Button>
+          <Button
+            onClick={() => void handleRedeem()}
+            disabled={loading || !code.trim()}
+            className="min-h-11 sm:min-h-10"
+          >
             {loading ? <><Loader2 className="mr-2 size-4 animate-spin" />Memproses…</> : 'Klaim Kode'}
           </Button>
         </DialogFooter>

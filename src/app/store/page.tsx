@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { 
-  ShoppingBag, Search, Sparkles, Coins, Package, 
+  ShoppingBag, ShoppingCart, Check, Search, Sparkles, Coins, Package, 
   BookOpen, Shirt, ArrowRight, CheckCircle2, AlertCircle 
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -12,7 +12,9 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { PageLoader } from '@/components/ui/loaders';
 import { apiClient } from '@/lib/api';
+import { alertActions } from '@/store/useAlertStore';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useCartStore } from '@/store/useCartStore';
 
 interface StoreProduct {
   id: number;
@@ -41,6 +43,9 @@ const CATEGORIES = [
 
 export default function StorePage() {
   const { isAuthenticated } = useAuthStore();
+  const addStoreItem = useCartStore((s) => s.addStoreItem);
+  const storeCartItems = useCartStore((s) => s.storeItems);
+  const setCartOpen = useCartStore((s) => s.setOpen);
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeCategory, setActiveCategory] = useState('all');
@@ -294,16 +299,41 @@ export default function StorePage() {
                       )}
                     </div>
 
-                    <Button
-                      asChild
-                      size="sm"
-                      disabled={isOutOfStock}
-                      className="rounded-xl shadow-sm transition-all"
-                    >
-                      <Link href={`/store/${product.slug}`}>
-                        Beli <ArrowRight className="ml-1 size-3.5" />
-                      </Link>
-                    </Button>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant={storeCartItems.some((c) => c.id === product.id) ? 'secondary' : 'outline'}
+                        size="icon"
+                        disabled={isOutOfStock}
+                        aria-label={`Tambah ${product.name} ke keranjang`}
+                        title={storeCartItems.some((c) => c.id === product.id) ? 'Sudah di keranjang — tambah atau buka' : 'Tambah ke keranjang'}
+                        onClick={() => {
+                          if (storeCartItems.some((c) => c.id === product.id)) {
+                            setCartOpen(true);
+                            return;
+                          }
+                          addStoreItem(product, 1);
+                          alertActions.success('Masuk keranjang', `${product.name} ditambahkan ke keranjang belanja.`);
+                        }}
+                        className="size-9 rounded-xl"
+                      >
+                        {storeCartItems.some((c) => c.id === product.id) ? (
+                          <Check className="size-4 text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <ShoppingCart className="size-4" />
+                        )}
+                      </Button>
+                      <Button
+                        asChild
+                        size="sm"
+                        disabled={isOutOfStock}
+                        className="rounded-xl shadow-sm transition-all"
+                      >
+                        <Link href={`/store/${product.slug}`}>
+                          Beli <ArrowRight className="ml-1 size-3.5" />
+                        </Link>
+                      </Button>
+                    </div>
                   </div>
                 </CardFooter>
               </Card>

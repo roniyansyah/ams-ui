@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { 
-  ArrowLeft, Coins, Package, ShoppingBag, ShieldCheck, 
+  ArrowLeft, Coins, Package, ShoppingBag, ShoppingCart, ShieldCheck, 
   Truck, CheckCircle2, AlertCircle, Loader2, Sparkles, Minus, Plus 
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -18,6 +18,7 @@ import { apiClient } from '@/lib/api';
 import { getErrorMessage } from '@/lib/get-error-message';
 import { alertActions } from '@/store/useAlertStore';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useCartStore } from '@/store/useCartStore';
 
 interface StoreProduct {
   id: number;
@@ -42,6 +43,8 @@ export default function ProductDetailPage() {
   const slug = params?.slug as string;
   const router = useRouter();
   const { user, isAuthenticated } = useAuthStore();
+  const addStoreItem = useCartStore((s) => s.addStoreItem);
+  const setCartOpen = useCartStore((s) => s.setOpen);
 
   const [product, setProduct] = useState<StoreProduct | null>(null);
   const [loading, setLoading] = useState(true);
@@ -440,27 +443,43 @@ export default function ProductDetailPage() {
                 </span>
               </div>
 
-              <Button
-                type="submit"
-                disabled={submitting || product.stock <= 0 || (paymentMethod === 'points' && !hasEnoughPoints && isAuthenticated)}
-                className="mt-4 w-full rounded-xl py-6 text-base font-bold shadow-lg transition-all"
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="mr-2 size-4 animate-spin" /> Memproses Pesanan...
-                  </>
-                ) : !isAuthenticated ? (
-                  'Masuk untuk Menyelesaikan Pesanan'
-                ) : product.stock <= 0 ? (
-                  'Stok Produk Habis'
-                ) : paymentMethod === 'points' && !hasEnoughPoints ? (
-                  `Saldo Poin Tidak Cukup (${userPoints.toLocaleString('id-ID')} / ${totalPointsNeeded.toLocaleString('id-ID')})`
-                ) : (
-                  <>
-                    <ShoppingBag className="mr-2 size-5" /> Konfirmasi & Pesan Sekarang
-                  </>
-                )}
-              </Button>
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={product.stock <= 0}
+                  onClick={() => {
+                    addStoreItem(product, quantity);
+                    alertActions.success('Masuk keranjang', `${product.name} (${quantity}x) ditambahkan ke keranjang.`);
+                    setCartOpen(true);
+                  }}
+                  className="min-h-12 flex-1 rounded-xl font-semibold"
+                >
+                  <ShoppingCart className="mr-2 size-4" /> Tambah ke Keranjang
+                </Button>
+
+                <Button
+                  type="submit"
+                  disabled={submitting || product.stock <= 0 || (paymentMethod === 'points' && !hasEnoughPoints && isAuthenticated)}
+                  className="min-h-12 flex-1 rounded-xl font-bold shadow-lg transition-all"
+                >
+                  {submitting ? (
+                    <>
+                      <Loader2 className="mr-2 size-4 animate-spin" /> Memproses...
+                    </>
+                  ) : !isAuthenticated ? (
+                    'Masuk untuk Pesan'
+                  ) : product.stock <= 0 ? (
+                    'Stok Habis'
+                  ) : paymentMethod === 'points' && !hasEnoughPoints ? (
+                    `Poin Kurang (${userPoints.toLocaleString('id-ID')})`
+                  ) : (
+                    <>
+                      <ShoppingBag className="mr-2 size-4" /> Pesan Sekarang
+                    </>
+                  )}
+                </Button>
+              </div>
             </div>
           </form>
         </div>
