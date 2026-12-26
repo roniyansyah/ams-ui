@@ -15,6 +15,7 @@ import {
   Loader2,
   Lock,
   MapPin,
+  Menu,
   Minus,
   Package,
   Plus,
@@ -30,6 +31,7 @@ import {
   Truck,
   X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -159,6 +161,8 @@ export function StepCheckoutFlow({ mode }: { mode: CheckoutMode }) {
   const [mounted, setMounted] = useState(false);
   const [activeStepId, setActiveStepId] = useState<StepId>('items');
   const [interactedSteps, setInteractedSteps] = useState<Set<StepId>>(() => new Set(['items']));
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const sectionRefs = useRef<Partial<Record<StepId, HTMLElement | null>>>({});
   const isManualScrollingRef = useRef(false);
   const scrollTimerRef = useRef<number | null>(null);
@@ -208,6 +212,27 @@ export function StepCheckoutFlow({ mode }: { mode: CheckoutMode }) {
       if (scrollTimerRef.current) window.clearTimeout(scrollTimerRef.current);
     };
   }, []);
+
+  // Close mobile floating hamburger step menu on outside click or Escape
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(event.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [mobileMenuOpen]);
 
   // Auth redirect preserving exact checkout route
   useEffect(() => {
@@ -452,6 +477,7 @@ export function StepCheckoutFlow({ mode }: { mode: CheckoutMode }) {
 
   const scrollToStep = (stepId: StepId) => {
     setActiveStepId(stepId);
+    setMobileMenuOpen(false);
     const el = sectionRefs.current[stepId];
     if (!el) return;
     isManualScrollingRef.current = true;
@@ -725,28 +751,29 @@ export function StepCheckoutFlow({ mode }: { mode: CheckoutMode }) {
   }
 
   const completedCount = steps.filter((s) => stepCompletionMap[s.id]).length;
-  const getStepNumber = (stepId: StepId) => steps.findIndex((s) => s.id === stepId) + 1;
 
   const renderSectionBadge = (stepId: StepId) => {
+    const stepDef = steps.find((s) => s.id === stepId);
+    const Icon = stepDef?.icon ?? BookOpen;
     const isDone = stepCompletionMap[stepId];
     const isActive = activeStepId === stepId;
     return (
       <span
-        className={`flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold tabular-nums transition-colors ${
+        className={`flex size-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
           isActive
             ? 'bg-primary text-primary-foreground'
             : isDone
-              ? 'bg-emerald-600 text-white'
+              ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
               : 'bg-secondary text-muted-foreground'
         }`}
       >
-        {isDone && !isActive ? <Check className="size-3.5 stroke-[2.5]" /> : getStepNumber(stepId)}
+        <Icon className="size-3.5" />
       </span>
     );
   };
 
   return (
-    <main className="mx-auto w-full max-w-7xl px-2.5 pb-24 pt-6 sm:px-6 md:pt-8 lg:px-8">
+    <main className="mx-auto w-full max-w-7xl px-3.5 pb-28 pt-6 sm:px-6 md:pb-24 md:pt-8 lg:px-8">
       {/* Header + Safe Back to Cart */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 px-0.5">
         <button
@@ -772,15 +799,15 @@ export function StepCheckoutFlow({ mode }: { mode: CheckoutMode }) {
         </h1>
       </header>
 
-      {/* Main Layout: Integrated Sticky Side Step Panel + Vertical Stacked Steps + Desktop Summary */}
-      <div className="grid grid-cols-[44px_minmax(0,1fr)] items-start gap-2.5 sm:grid-cols-[48px_minmax(0,1fr)] sm:gap-3.5 md:grid-cols-[204px_minmax(0,1fr)] md:gap-5 lg:grid-cols-[200px_minmax(0,1fr)_308px] xl:grid-cols-[216px_minmax(0,1fr)_336px]">
-        {/* INTEGRATED STICKY SIDE STEP PANEL (Mobile & Desktop, menyatu ke halaman) */}
+      {/* Main Layout: Full-width on Mobile (floating hamburger menu at bottom-left), Sticky Side Step Panel on Desktop */}
+      <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-[204px_minmax(0,1fr)] md:gap-5 lg:grid-cols-[200px_minmax(0,1fr)_308px] xl:grid-cols-[216px_minmax(0,1fr)_336px]">
+        {/* DESKTOP STICKY SIDE STEP PANEL */}
         <aside
           aria-label="Panel langkah checkout"
-          className="sticky top-[72px] z-20 md:top-24"
+          className="hidden md:sticky md:top-24 md:z-20 md:block"
         >
-          <div className="rounded-2xl border border-border bg-card/95 p-1.5 shadow-sm backdrop-blur-md md:p-3">
-            <div className="mb-2.5 hidden border-b border-border pb-2 md:block">
+          <div className="rounded-2xl border border-border bg-card/95 p-3 shadow-sm backdrop-blur-md">
+            <div className="mb-2.5 border-b border-border pb-2">
               <p className="text-xs font-semibold text-foreground">Langkah Checkout</p>
               <p className="text-[11px] text-muted-foreground tabular-nums">
                 {completedCount}/{steps.length} selesai
@@ -788,7 +815,7 @@ export function StepCheckoutFlow({ mode }: { mode: CheckoutMode }) {
             </div>
 
             <nav aria-label="Navigasi vertikal langkah checkout">
-              <ol className="flex flex-col gap-1.5 md:gap-1">
+              <ol className="flex flex-col gap-1">
                 {steps.map((step, idx) => {
                   const Icon = step.icon;
                   const isCurrent = activeStepId === step.id;
@@ -801,7 +828,7 @@ export function StepCheckoutFlow({ mode }: { mode: CheckoutMode }) {
                         aria-current={isCurrent ? 'step' : undefined}
                         aria-label={`${idx + 1}. ${step.label} — ${isCurrent ? 'Sedang dilihat' : isDone ? 'Sudah diisi' : 'Belum diisi'}`}
                         title={step.label}
-                        className={`group flex w-full items-center justify-center rounded-xl p-1.5 text-left text-xs transition-colors md:justify-start md:gap-2.5 md:px-2.5 md:py-2 ${
+                        className={`group flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition-colors ${
                           isCurrent
                             ? 'bg-primary text-primary-foreground font-semibold'
                             : isDone
@@ -810,25 +837,18 @@ export function StepCheckoutFlow({ mode }: { mode: CheckoutMode }) {
                         }`}
                       >
                         <span
-                          className={`relative flex size-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold tabular-nums transition-colors ${
+                          className={`flex size-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
                             isCurrent
-                              ? 'bg-primary-foreground/20 text-primary-foreground'
+                              ? 'bg-primary-foreground/15 text-primary-foreground'
                               : isDone
-                                ? 'bg-emerald-600 text-white'
+                                ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
                                 : 'bg-secondary text-muted-foreground'
                           }`}
                         >
-                          {isDone && !isCurrent ? (
-                            <Check className="size-3.5 stroke-[2.5]" />
-                          ) : (
-                            <Icon className="size-3.5 md:hidden" />
-                          )}
-                          {(!isDone || isCurrent) && (
-                            <span className="hidden md:inline">{idx + 1}</span>
-                          )}
+                          <Icon className="size-3.5" />
                         </span>
 
-                        <div className="hidden min-w-0 flex-1 md:block">
+                        <div className="min-w-0 flex-1">
                           <p className="truncate leading-tight">{step.shortLabel}</p>
                           <p
                             className={`text-[10px] leading-tight ${
@@ -848,12 +868,6 @@ export function StepCheckoutFlow({ mode }: { mode: CheckoutMode }) {
                 })}
               </ol>
             </nav>
-
-            <div className="mt-2 border-t border-border pt-1.5 text-center md:hidden">
-              <span className="text-[10px] font-bold tabular-nums text-muted-foreground">
-                {completedCount}/{steps.length}
-              </span>
-            </div>
           </div>
         </aside>
 
@@ -1900,6 +1914,134 @@ export function StepCheckoutFlow({ mode }: { mode: CheckoutMode }) {
             )}
           </CardContent>
         </Card>
+      </div>
+
+      {/* Mobile Backdrop when Floating Hamburger Step Menu is Open */}
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[1px] md:hidden"
+            aria-hidden="true"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* MOBILE BOTTOM-LEFT FLOATING HAMBURGER STEP MENU */}
+      <div
+        ref={mobileMenuRef}
+        aria-label="Menu navigasi langkah checkout"
+        className="fixed bottom-[76px] left-3 z-40 md:hidden"
+      >
+        <AnimatePresence>
+          {mobileMenuOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: 10, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.96 }}
+              transition={{ duration: 0.16 }}
+              className="absolute bottom-full left-0 mb-2.5 max-h-[60vh] w-[min(calc(100vw-24px),300px)] overflow-y-auto rounded-2xl border border-border bg-card/98 p-3 shadow-xl backdrop-blur-md"
+            >
+              <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-border pb-2">
+                <div>
+                  <p className="text-xs font-semibold text-foreground">Langkah Checkout</p>
+                  <p className="text-[11px] text-muted-foreground tabular-nums">
+                    {completedCount}/{steps.length} selesai
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Tutup menu langkah"
+                  className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+
+              <nav aria-label="Daftar langkah checkout">
+                <ol className="flex flex-col gap-1">
+                  {steps.map((step, idx) => {
+                    const Icon = step.icon;
+                    const isCurrent = activeStepId === step.id;
+                    const isDone = stepCompletionMap[step.id];
+                    return (
+                      <li key={step.id}>
+                        <button
+                          type="button"
+                          onClick={() => scrollToStep(step.id)}
+                          aria-current={isCurrent ? 'step' : undefined}
+                          aria-label={`${idx + 1}. ${step.label} — ${isCurrent ? 'Sedang dilihat' : isDone ? 'Sudah diisi' : 'Belum diisi'}`}
+                          className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-xs transition-colors ${
+                            isCurrent
+                              ? 'bg-primary text-primary-foreground font-semibold'
+                              : isDone
+                                ? 'text-foreground hover:bg-muted'
+                                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                          }`}
+                        >
+                          <span
+                            className={`flex size-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                              isCurrent
+                                ? 'bg-primary-foreground/15 text-primary-foreground'
+                                : isDone
+                                  ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
+                                  : 'bg-secondary text-muted-foreground'
+                            }`}
+                          >
+                            <Icon className="size-3.5" />
+                          </span>
+
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-medium leading-tight">{step.label}</p>
+                            <p
+                              className={`text-[10px] leading-tight ${
+                                isCurrent
+                                  ? 'text-primary-foreground/80'
+                                  : isDone
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-muted-foreground'
+                              }`}
+                            >
+                              {isCurrent ? 'Aktif' : isDone ? 'Sudah diisi' : 'Belum diisi'}
+                            </p>
+                          </div>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </nav>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen((prev) => !prev)}
+          aria-expanded={mobileMenuOpen}
+          aria-label={mobileMenuOpen ? 'Tutup menu langkah checkout' : 'Buka menu langkah checkout'}
+          className={`relative flex size-12 items-center justify-center rounded-2xl border shadow-lg backdrop-blur-md transition-colors ${
+            mobileMenuOpen
+              ? 'border-primary bg-primary text-primary-foreground'
+              : 'border-border bg-card/95 text-foreground hover:bg-muted'
+          }`}
+        >
+          {mobileMenuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+          <span
+            className={`absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full border px-1 text-[10px] font-bold tabular-nums shadow-sm ${
+              completedCount === steps.length
+                ? 'border-emerald-600 bg-emerald-600 text-white'
+                : 'border-border bg-background text-foreground'
+            }`}
+          >
+            {completedCount}/{steps.length}
+          </span>
+        </button>
       </div>
 
       <ProcessingLoader

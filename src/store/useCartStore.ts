@@ -63,6 +63,7 @@ interface CartState {
   updateStoreItemQty: (productId: number, qty: number) => void;
   removeStoreItem: (productId: number) => void;
   toggleStoreSelected: (productId: number) => void;
+  selectOnlyStoreItem: (productId: number) => void;
   setAllStoreSelected: (selected: boolean) => void;
   removeSelectedStoreItems: () => void;
   hasStoreItem: (productId: number) => boolean;
@@ -186,6 +187,15 @@ export const useCartStore = create<CartState>()(
           storeItems: state.storeItems.map((item) =>
             item.id === productId ? { ...item, selected: !isItemSelected(item) } : item
           ),
+        }));
+      },
+
+      selectOnlyStoreItem: (productId) => {
+        set((state) => ({
+          storeItems: state.storeItems.map((item) => ({
+            ...item,
+            selected: item.id === productId,
+          })),
         }));
       },
 

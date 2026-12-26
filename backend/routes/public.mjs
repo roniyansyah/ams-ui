@@ -1,6 +1,6 @@
 import express from 'express';
 import { fail, ok, userHasPermission, userIsSuperAdmin } from '../auth.mjs';
-import { ensurePointAccount, ensureWalletsForUser, hydrateProgram, nextId } from '../db.mjs';
+import { computeRankInfo, ensureExpAccount, ensurePointAccount, ensureWalletsForUser, hydrateProgram, nextId } from '../db.mjs';
 
 function buildMenuTree(items) {
   const map = new Map();
@@ -268,6 +268,118 @@ export function createPublicRouter(db, auth) {
         transactions: txs,
       },
       'Saldo poin berhasil dimuat'
+    );
+  });
+
+  // Helper to hydrate user missions with live progress & claim state
+  const buildUserMissionsPayload = (userId) => {
+    const expAcc = ensureExpAccount(db, userId);
+    const claims = Array.isArray(db.userMissionClaims)
+      ? db.userMissionClaims.filter((c) => c.user_id === userId)
+      : [];
+    const claimedIds = new Set(claims.map((c) => c.mission_id));
+
+    const userOrdersCount = (db.storeOrders || []).filter((o) => o.user_id === userId).length;
+    const missionsList = (db.missions || []).map((m) => {
+      let progress = Number(m.default_progress || 0);
+      if (m.id === 4) {
+        progress = Math.max(progress, userOrdersCount > 0 ? 1 : 0);
+      }
+      const clampedProgress = Math.min(m.target, progress);
+      const isClaimed = claimedIds.has(m.id);
+      const isCompleted = clampedProgress >= m.target;
+      const canClaim = isCompleted && !isClaimed;
+      return {
+        id: m.id,
+        title: m.title,
+        description: m.description,
+        category: m.category,
+        exp_reward: m.exp_reward,
+        point_reward: m.point_reward || 0,
+        target: m.target,
+        progress: clampedProgress,
+        is_completed: isCompleted,
+        is_claimed: isClaimed,
+        can_claim: canClaim,
+        cta_label: m.cta_label,
+        cta_href: m.cta_href,
+      };
+    });
+
+    const activeMission =
+      missionsList.find((m) => m.can_claim) ||
+      missionsList.find((m) => !m.is_claimed) ||
+      missionsList[0] ||
+      null;
+
+    const rankInfo = computeRankInfo(db, expAcc.exp);
+    return {
+      exp: expAcc.exp,
+      current_rank: rankInfo.current_rank,
+      next_rank: rankInfo.next_rank,
+      rank_progress_pct: rankInfo.rank_progress_pct,
+      ranks: [...(db.rankTiers || [])].sort((a, b) => a.min_exp - b.min_exp),
+      active_mission: activeMission,
+      missions: missionsList,
+      claimed_count: missionsList.filter((m) => m.is_claimed).length,
+      claimable_count: missionsList.filter((m) => m.can_claim).length,
+    };
+  };
+
+  // GET /missions/me
+  router.get('/missions/me', auth.requireAuth, (req, res) => {
+    return ok(res, buildUserMissionsPayload(req.user.id), 'Data misi, EXP, dan rank berhasil dimuat');
+  });
+
+  // POST /missions/:id/claim
+  router.post('/missions/:id/claim', auth.requireAuth, (req, res) => {
+    const missionId = Number(req.params.id);
+    const payload = buildUserMissionsPayload(req.user.id);
+    const targetMission = payload.missions.find((m) => m.id === missionId);
+    if (!targetMission) return fail(res, 'Misi tidak ditemukan', 404);
+    if (targetMission.is_claimed) return fail(res, 'Reward misi ini sudah diklaim', 400);
+    if (!targetMission.can_claim) return fail(res, 'Misi belum selesai untuk diklaim', 400);
+
+    const prevRank = payload.current_rank;
+    const expAcc = ensureExpAccount(db, req.user.id);
+    expAcc.exp += Number(targetMission.exp_reward || 0);
+
+    if (!Array.isArray(db.userMissionClaims)) db.userMissionClaims = [];
+    db.userMissionClaims.push({
+      user_id: req.user.id,
+      mission_id: missionId,
+      claimed_at: new Date().toISOString(),
+    });
+
+    if (targetMission.point_reward > 0) {
+      const pointAcc = ensurePointAccount(db, req.user.id);
+      pointAcc.balance += targetMission.point_reward;
+      pointAcc.total_earned += targetMission.point_reward;
+      db.pointTransactions.push({
+        id: nextId(db.pointTransactions),
+        user_id: req.user.id,
+        type: 'earn',
+        amount: targetMission.point_reward,
+        balance_after: pointAcc.balance,
+        source_type: 'mission_reward',
+        description: `Reward misi: ${targetMission.title}`,
+        created_at: new Date().toISOString(),
+      });
+    }
+
+    const updated = buildUserMissionsPayload(req.user.id);
+    const leveledUp = updated.current_rank.id !== prevRank.id;
+    return ok(
+      res,
+      {
+        ...updated,
+        claimed_mission: updated.missions.find((m) => m.id === missionId),
+        leveled_up: leveledUp,
+        previous_rank: prevRank,
+      },
+      leveledUp
+        ? `Selamat! Anda naik ke Rank ${updated.current_rank.title}!`
+        : `Reward +${targetMission.exp_reward} EXP berhasil diklaim`
     );
   });
 

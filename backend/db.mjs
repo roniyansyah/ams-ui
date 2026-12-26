@@ -1708,6 +1708,103 @@ function createSeedDatabase() {
     { id: 4, name: 'Tumbler Stainless Arkanin', slug: 'tumbler-arkanin', description: 'Botol minum vacuum insulated 500ml tahan panas & dingin 12 jam.', image_url: null, price_points: 350, price_cash: 75000, stock: 18, is_active: true, category: 'merchandise', created_at: daysFromNow(-12) },
   ];
 
+  // Gamification: Rank Tiers, Missions & EXP
+  const rankTiers = [
+    { id: 1, key: 'novice', title: 'Novice', min_exp: 0, description: 'Awal perjalanan belajar di Arkanin.' },
+    { id: 2, key: 'apprentice', title: 'Apprentice', min_exp: 250, description: 'Konsisten membangun fondasi materi.' },
+    { id: 3, key: 'warrior', title: 'Warrior', min_exp: 600, description: 'Pejuang latihan soal dan TryOut CBT.' },
+    { id: 4, key: 'knight', title: 'Knight', min_exp: 1100, description: 'Tangguh menaklukkan modul dan target mingguan.' },
+    { id: 5, key: 'guardian', title: 'Guardian', min_exp: 1800, description: 'Ahli strategi ujian dengan disiplin tinggi.' },
+    { id: 6, key: 'grandmaster', title: 'Grandmaster', min_exp: 2800, description: 'Puncak prestasi dan penguasaan belajar.' },
+  ];
+
+  const missions = [
+    {
+      id: 1,
+      title: 'Presensi Harian Kelas',
+      description: 'Hadiri atau cek masuk ke ruang belajar minimal 1 kali hari ini.',
+      category: 'daily',
+      exp_reward: 60,
+      point_reward: 10,
+      target: 1,
+      default_progress: 1,
+      cta_label: 'Buka Workspace',
+      cta_href: '/workspace',
+    },
+    {
+      id: 2,
+      title: 'Selesaikan 1 TryOut CBT',
+      description: 'Kerjakan dan selesaikan satu paket ujian TryOut CBT aktif.',
+      category: 'daily',
+      exp_reward: 120,
+      point_reward: 50,
+      target: 1,
+      default_progress: 0,
+      cta_label: 'Mulai TryOut',
+      cta_href: '/exams',
+    },
+    {
+      id: 3,
+      title: 'Tuntaskan 3 Modul Belajar',
+      description: 'Pelajari dan selesaikan minimal 3 komponen materi dalam seminggu.',
+      category: 'weekly',
+      exp_reward: 200,
+      point_reward: 25,
+      target: 3,
+      default_progress: 2,
+      cta_label: 'Lanjut Belajar',
+      cta_href: '/workspace',
+    },
+    {
+      id: 4,
+      title: 'Tukar Reward di Store',
+      description: 'Pesan buku, modul cetak, atau merchandise di katalog Store Arkanin.',
+      category: 'weekly',
+      exp_reward: 150,
+      point_reward: 0,
+      target: 1,
+      default_progress: 1,
+      cta_label: 'Kunjungi Store',
+      cta_href: '/store',
+    },
+    {
+      id: 5,
+      title: 'Raih Skor TryOut ≥ 700',
+      description: 'Capai nilai evaluasi CBT minimal 700 untuk menguji konsistensi Anda.',
+      category: 'milestone',
+      exp_reward: 350,
+      point_reward: 100,
+      target: 1,
+      default_progress: 0,
+      cta_label: 'Lihat Ujian',
+      cta_href: '/exams',
+    },
+    {
+      id: 6,
+      title: 'Lengkapi Profil Siswa',
+      description: 'Pastikan data diri dan nomor kontak di profil Anda sudah terisi lengkap.',
+      category: 'milestone',
+      exp_reward: 100,
+      point_reward: 15,
+      target: 1,
+      default_progress: 1,
+      cta_label: 'Buka Profil',
+      cta_href: '/profile',
+    },
+  ];
+
+  const userExpAccounts = [
+    { user_id: 8, exp: 680 },
+    { user_id: 9, exp: 320 },
+    { user_id: 10, exp: 120 },
+    { user_id: 11, exp: 150 },
+  ];
+
+  // Track claimed mission ids per user: { user_id, mission_id, claimed_at }
+  const userMissionClaims = [
+    { user_id: 8, mission_id: 6, claimed_at: daysFromNow(-5) },
+  ];
+
   const storeOrders = [
     {
       id: 1,
@@ -2184,6 +2281,10 @@ function createSeedDatabase() {
     certificates,
     pointAccounts,
     pointTransactions,
+    rankTiers,
+    missions,
+    userExpAccounts,
+    userMissionClaims,
     storeProducts,
     storeOrders,
     paymentGatewaySettings,
@@ -2237,6 +2338,35 @@ export function ensurePointAccount(db, userId) {
     db.pointAccounts.push(account);
   }
   return account;
+}
+
+export function ensureExpAccount(db, userId) {
+  if (!Array.isArray(db.userExpAccounts)) db.userExpAccounts = [];
+  let account = db.userExpAccounts.find((e) => e.user_id === userId);
+  if (!account) {
+    account = { user_id: userId, exp: 0 };
+    db.userExpAccounts.push(account);
+  }
+  return account;
+}
+
+export function computeRankInfo(db, expValue) {
+  const tiers = [...(db.rankTiers || [])].sort((a, b) => a.min_exp - b.min_exp);
+  if (tiers.length === 0) {
+    return { current_rank: { id: 1, key: 'novice', title: 'Novice', min_exp: 0, description: '' }, next_rank: null, rank_progress_pct: 100 };
+  }
+  let current = tiers[0];
+  let next = null;
+  for (let i = 0; i < tiers.length; i += 1) {
+    if (expValue >= tiers[i].min_exp) {
+      current = tiers[i];
+      next = tiers[i + 1] || null;
+    }
+  }
+  const rankProgressPct = next
+    ? Math.max(0, Math.min(100, Math.round(((expValue - current.min_exp) / (next.min_exp - current.min_exp)) * 100)))
+    : 100;
+  return { current_rank: current, next_rank: next, rank_progress_pct: rankProgressPct };
 }
 
 export function hydrateProgram(db, program) {

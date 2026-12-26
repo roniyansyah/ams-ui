@@ -5,12 +5,12 @@ Dokumentasi ini mencatat seluruh perubahan UI pada **Keranjang Belanja Dual-Item
 ## Ringkasan
 
 - **Arsitektur keranjang**: Satu pop-up **Keranjang Belanja** di Top Bar dengan satu badge total item, tetapi terbagi menjadi 2 bagian independen (**Program Digital** & **Produk Store Fisik**). Masing-masing memiliki **checklist**, subtotal item tercentang, tombol telusuri, serta tombol checkout terpisah.
-- **Arsitektur checkout**: Terpisah menjadi 2 halaman (`/checkout/program` dan `/checkout/store`) dengan layout, komponen alur (`StepCheckoutFlow`), dan panel langkah mengambang kiri bawah yang seragam.
+- **Arsitektur checkout**: Terpisah menjadi 2 halaman (`/checkout/program` dan `/checkout/store`) dengan layout, komponen alur (`StepCheckoutFlow`), **menu hamburger floating kiri bawah** khusus mobile (konten penuh 1 kolom), **panel side sticky** di desktop, serta indikator status langkah berbasis **perubahan warna ikon** tanpa mengganti ikon menjadi tanda ceklis.
 - **Keamanan keranjang**: Jika pengguna masuk ke checkout namun belum menyelesaikan pesanan lalu kembali, **seluruh item tetap aman di keranjang**. Setelah pesanan berhasil dibuat, hanya item yang dicentang/dipesan yang dihapus dari keranjang.
 - **File UI/klien baru**: 3 file (`StepCheckoutFlow.tsx`, `checkout/program/page.tsx`, `checkout/store/page.tsx`)
-- **File UI/klien diubah**: 7 file
+- **File UI/klien diubah**: 8 file
 - **File backend pendukung diubah**: 4 file
-- **Status verifikasi**: `node --check`, `tsc --noEmit`, `next build`, restart dev server, dan smoke test API + seluruh route (`/checkout`, `/checkout/program`, `/checkout/store`, `/programs`, `/store`) lulus (`200 OK`)
+- **Status verifikasi**: `tsc --noEmit`, `next build`, restart dev server, dan smoke test API + route (`/checkout`, `/checkout/program`, `/checkout/store`, `/api/v1/health`) lulus (`200 OK`)
 
 ---
 
@@ -19,7 +19,7 @@ Dokumentasi ini mencatat seluruh perubahan UI pada **Keranjang Belanja Dual-Item
 ### A. File UI Baru
 | Path File | Peran |
 | --- | --- |
-| `src/components/checkout/StepCheckoutFlow.tsx` | Komponen alur checkout bersama berbasis **penyusunan vertikal** untuk mode `program` (5 langkah) dan `store` (7 langkah), tanpa tab navigasi langkah di atas, dengan **panel side sticky menyatu ke halaman** (mobile & desktop) lengkap dengan indikator **Aktif**, **Sudah diisi (ceklis hijau)**, dan **Belum diisi**. |
+| `src/components/checkout/StepCheckoutFlow.tsx` | Komponen alur checkout bersama berbasis **penyusunan vertikal** untuk mode `program` (5 langkah) dan `store` (7 langkah), tanpa tab navigasi langkah di atas, dengan **menu hamburger floating kiri bawah di mobile** (konten 1 kolom penuh) dan **panel side sticky di desktop** lengkap dengan indikator **Aktif**, **Sudah diisi**, dan **Belum diisi** berbasis **warna ikon asli** (tanpa mengganti ikon menjadi ceklis). |
 | `src/app/checkout/program/page.tsx` | Halaman checkout khusus **Program Digital** (`<StepCheckoutFlow mode="program" />`). |
 | `src/app/checkout/store/page.tsx` | Halaman checkout khusus **Produk Fisik Store** (`<StepCheckoutFlow mode="store" />`). |
 
@@ -87,18 +87,23 @@ Urutan langkah (**Step Progress**):
 
 Tersedia tombol **`Kembali ke Keranjang`** di bagian atas dan seluruh langkah disusun **vertikal dalam satu halaman** (tanpa tab navigasi horizontal di bagian atas dan tanpa tombol *Sebelumnya/Lanjut* terpisah), disertai kartu **Ringkasan Biaya** sticky di sisi kanan layar desktop.
 
-### 2.3. Panel Side Sticky Step Checkout (Menyatu ke Halaman — Mobile & Desktop)
+### 2.3. Navigasi Langkah Checkout (Hamburger Floating Mobile & Side Sticky Desktop)
 **File**: `src/components/checkout/StepCheckoutFlow.tsx`
 
 - **Tab navigasi langkah di bagian atas dihapus** baik di versi mobile maupun desktop.
-- Panel langkah dipindahkan menjadi **kolom side sticky yang menyatu ke grid halaman** (`sticky top-[72px] md:top-24`) di sisi kiri konten utama:
-  - **Mobile**: rel ikon ramping terintegrasi (`44px`–`48px`) di sisi kiri tanpa menutupi input/formulir, menampilkan progres `N/total` di bagian bawah panel; klik ikon untuk langsung menggulir halus (*smooth scroll*) ke bagian tersebut.
-  - **Desktop (`md+`)**: menampilkan nomor/ceklis langkah, label singkat langkah, serta status (**Aktif**, **Sudah diisi**, **Belum diisi**).
-- Dilengkapi **scroll-spy (`IntersectionObserver`)** agar indikator langkah aktif pada panel side otomatis mengikuti bagian yang sedang dilihat saat pengguna menggulir halaman ke atas atau ke bawah.
-- Penanda status:
-  - **Ceklis hijau (`Check`)**: langkah **Sudah diisi**.
-  - **Warna primer (`bg-primary`)**: langkah **Aktif / sedang dilihat**.
-  - **Netral**: langkah **Belum diisi**.
+- **Versi Mobile (`< md`) — Full-Width + Hamburger Floating Kiri Bawah**:
+  - Kolom rel vertikal di sisi kiri **dihapus** sehingga seluruh kartu langkah checkout tampil **penuh satu kolom** (`grid-cols-1`) demi keterbacaan formulir yang lebih baik.
+  - Navigasi langkah dikemas dalam **tombol hamburger floating (`Menu`/`X`) di kiri bawah** (`fixed bottom-[76px] left-3 z-40 md:hidden`, berada rapi di atas `BottomNavigation`) dengan badge sudut progres `N/total` (berubah hijau saat seluruh langkah selesai).
+  - Saat ditekan, panel daftar langkah membuka ke atas (`bottom-full left-0 mb-2.5`) dengan *backdrop* lembut, animasi transisi `framer-motion` (`AnimatePresence`), serta otomatis tertutup saat pengguna memilih langkah, menekan area di luar panel, atau menekan tombol `Escape`.
+- **Versi Desktop (`md+`) — Panel Side Sticky**:
+  - Tetap menggunakan kolom **side sticky** (`hidden md:sticky md:top-24 md:z-20 md:block`) di sisi kiri konten utama, menampilkan ikon asli langkah, label singkat langkah, serta keterangan status (**Aktif**, **Sudah diisi**, **Belum diisi**).
+- Dilengkapi **scroll-spy (`IntersectionObserver`)** agar indikator langkah aktif pada panel desktop maupun menu hamburger mobile otomatis mengikuti bagian yang sedang dilihat saat halaman digulir.
+- **Penanda status berbasis warna ikon asli (Mobile & Desktop — tanpa tanda ceklis langkah)**:
+  - Tanda ceklis (`Check`) pada badge header setiap kartu (`renderSectionBadge`), panel side sticky desktop, dan daftar langkah di menu hamburger mobile **diganti dengan ikon asli masing-masing langkah** (`BookOpen`, `Package`, `StickyNote`, `MapPin`, `Truck`, `TicketPercent`, `CreditCard`, `ReceiptText`) agar tetap mudah dikenali.
+  - **Sudah diisi**: ikon tetap tampil dengan warna hijau (`bg-emerald-500/12 text-emerald-600 dark:text-emerald-400`).
+  - **Aktif / sedang dilihat**: latar warna primer dengan ikon kontras (`bg-primary text-primary-foreground` pada badge kartu; `bg-primary-foreground/15 text-primary-foreground` pada tombol aktif di navigasi).
+  - **Belum diisi**: latar sekunder netral dengan ikon abu-abu (`bg-secondary text-muted-foreground`).
+  - *(Catatan: checkbox pemilihan item dan tanda centang opsi kurir/pembayaran tetap dipertahankan karena berfungsi sebagai kontrol pilihan, bukan indikator langkah.)*
 
 ---
 
@@ -125,5 +130,32 @@ Tersedia tombol **`Kembali ke Keranjang`** di bagian atas dan seluruh langkah di
 
 - `tsc --noEmit` (`lint_applet`): **Lulus (0 error)**
 - `next build` (`compile_applet`): **Berhasil**
-- `GET /api/v1/checkout/config?scope=store`: **10 metode pembayaran aktif** (`manual` + `duitku`), 4 opsi pengiriman (`jne_reg`, `jnt_exp`, `sicepat_best`, `pickup_branch`)
-- `GET /checkout`, `GET /checkout/program`, `GET /checkout/store`, `GET /programs`, `GET /store`: **HTTP 200**
+- `restart_dev_server` & smoke test route (`GET /checkout`, `GET /checkout/program`, `GET /checkout/store`, `GET /api/v1/health`): **HTTP 200**
+- Validasi sebelumnya — `GET /api/v1/checkout/config?scope=store`: **10 metode pembayaran aktif** (`manual` + `duitku`), 4 opsi pengiriman (`jne_reg`, `jnt_exp`, `sicepat_best`, `pickup_branch`)
+
+---
+
+## 5. Riwayat Revisi Terbaru — Navigasi Hamburger Mobile & Indikator Warna Ikon
+
+### Ringkasan Revisi
+- **Masalah sebelumnya**: Rel vertikal langkah di sisi kiri layar mobile (`44px`–`48px`) mempersempit ruang baca formulir checkout, dan tanda ceklis hijau pada badge langkah menyembunyikan ikon asli sehingga sulit dibedakan sekilas.
+- **Solusi**:
+  1. Mengubah layout mobile menjadi satu kolom penuh (`grid-cols-1`) dan mengemas navigasi langkah ke dalam **tombol hamburger floating di kiri bawah** (`fixed bottom-[76px] left-3 z-40 md:hidden`) dengan panel popup ke atas (`AnimatePresence`).
+  2. Menambahkan penutupan otomatis menu saat memilih langkah, klik/tap di luar panel (`pointerdown`), atau menekan `Escape`.
+  3. Mempertahankan **ikon asli setiap langkah** di badge header kartu (`renderSectionBadge`), panel side sticky desktop, dan menu hamburger mobile—status selesai ditandai **hanya dengan perubahan warna ikon** ke hijau (`emerald-600` / `dark:text-emerald-400`).
+
+### File yang Diubah
+| Path File | Ringkasan Perubahan |
+| --- | --- |
+| `src/components/checkout/StepCheckoutFlow.tsx` | Menambah import `Menu` (`lucide-react`) dan `AnimatePresence`/`motion` (`framer-motion`), state `mobileMenuOpen` + `mobileMenuRef` + listener klik luar/`Escape`, menghapus kolom rel kiri di mobile (`hidden md:block`), menambah komponen hamburger floating kiri bawah (`md:hidden`), serta mengganti ikon `<Check />` pada indikator langkah di mobile & desktop menjadi ikon asli langkah dengan perubahan warna status. |
+| `roni-003-ui-checkout.md` | Memperbarui dokumentasi UI checkout sesuai implementasi hamburger floating mobile dan indikator status berbasis warna ikon. |
+
+### Detail Perilaku UI
+- **Posisi tombol hamburger (mobile)**: `fixed bottom-[76px] left-3 z-40 md:hidden` (berjarak `12px` di atas `BottomNavigation` tinggi `64px` dan tidak mengganggu input formulir).
+- **Badge progres pada tombol**: menampilkan `{completedCount}/{steps.length}` di sudut kanan atas tombol; berubah hijau solid (`bg-emerald-600 text-white`) saat semua langkah siap.
+- **Spacing halaman mobile**: `<main>` menggunakan `px-3.5 pb-28` agar kartu lega dan area bawah tidak bertabrakan dengan tombol floating maupun bottom navigation.
+- **Verifikasi revisi**:
+  - `compile_applet` (`next build`): **Berhasil**
+  - `lint_applet` (`tsc --noEmit`): **Lulus (0 error)**
+  - `GET /checkout`, `GET /checkout/program`, `GET /checkout/store`, `GET /api/v1/health`: **HTTP 200**
+

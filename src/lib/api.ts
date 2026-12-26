@@ -1418,6 +1418,68 @@ export const apiClient = {
     },
   },
 
+  // Missions, EXP & Rank
+  missions: {
+    me: async () => {
+      const response = await api.get<ApiResponse<{
+        exp: number;
+        current_rank: { id: number; key: string; title: string; min_exp: number; description: string };
+        next_rank: { id: number; key: string; title: string; min_exp: number; description: string } | null;
+        rank_progress_pct: number;
+        ranks: Array<{ id: number; key: string; title: string; min_exp: number; description: string }>;
+        active_mission: {
+          id: number;
+          title: string;
+          description: string;
+          category: 'daily' | 'weekly' | 'milestone';
+          exp_reward: number;
+          point_reward: number;
+          target: number;
+          progress: number;
+          is_completed: boolean;
+          is_claimed: boolean;
+          can_claim: boolean;
+          cta_label: string;
+          cta_href: string;
+        } | null;
+        missions: Array<{
+          id: number;
+          title: string;
+          description: string;
+          category: 'daily' | 'weekly' | 'milestone';
+          exp_reward: number;
+          point_reward: number;
+          target: number;
+          progress: number;
+          is_completed: boolean;
+          is_claimed: boolean;
+          can_claim: boolean;
+          cta_label: string;
+          cta_href: string;
+        }>;
+        claimed_count: number;
+        claimable_count: number;
+      }>>('/missions/me');
+      return response.data;
+    },
+    claim: async (missionId: number) => {
+      const response = await api.post<ApiResponse<{
+        exp: number;
+        current_rank: { id: number; key: string; title: string; min_exp: number; description: string };
+        next_rank: { id: number; key: string; title: string; min_exp: number; description: string } | null;
+        rank_progress_pct: number;
+        ranks: Array<{ id: number; key: string; title: string; min_exp: number; description: string }>;
+        active_mission: any;
+        missions: any[];
+        claimed_count: number;
+        claimable_count: number;
+        leveled_up: boolean;
+        previous_rank: { id: number; key: string; title: string; min_exp: number; description: string };
+      }>>(`/missions/${missionId}/claim`);
+      return response.data;
+    },
+  },
+
   // Store (Public & Student)
   store: {
     products: async (params?: { category?: string; search?: string; page?: number }) => {

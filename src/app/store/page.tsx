@@ -1,346 +1,826 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import Link from 'next/link';
-import { 
-  ShoppingBag, ShoppingCart, Check, Search, Sparkles, Coins, Package, 
-  BookOpen, Shirt, ArrowRight, CheckCircle2, AlertCircle 
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUpDown,
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  Coins,
+  Layers,
+  Package,
+  RotateCcw,
+  Search,
+  Shirt,
+  Sparkles,
+  X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import StoreProductCard, {
+  getStoreCategoryMeta,
+  type StoreProductItem,
+} from '@/components/store/StoreProductCard';
+import { StoreProductCardSkeleton } from '@/components/store/StoreProductCardSkeleton';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import { PageLoader } from '@/components/ui/loaders';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { ViewToggle, type ViewMode } from '@/components/ui/view-toggle';
 import { apiClient } from '@/lib/api';
-import { alertActions } from '@/store/useAlertStore';
-import { useAuthStore } from '@/store/useAuthStore';
-import { useCartStore } from '@/store/useCartStore';
 
-interface StoreProduct {
-  id: number;
-  name: string;
-  slug: string;
-  description: string | null;
-  image_url: string | null;
-  price_points: number;
-  price_cash: string | number | null;
-  stock: number;
-  is_active: boolean;
-  category: string | null;
-}
+const PAGE_SIZE_OPTIONS = [6, 10, 12, 20, 50] as const;
 
-function currency(val: string | number | null): string {
-  if (!val) return 'Rp 0';
-  return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Number(val));
-}
-
-const CATEGORIES = [
-  { id: 'all', label: 'Semua Produk', icon: Package },
+const STORE_CATEGORIES = [
   { id: 'book', label: 'Buku Fisik', icon: BookOpen },
-  { id: 'module', label: 'Modul Cetak', icon: BookOpen },
+  { id: 'module', label: 'Modul Cetak', icon: Layers },
   { id: 'merchandise', label: 'Merchandise', icon: Shirt },
+] as const;
+
+type PointSortOption = 'default' | 'points_asc' | 'points_desc';
+
+const POINT_SORT_OPTIONS: { id: PointSortOption; label: string }[] = [
+  { id: 'default', label: 'Default' },
+  { id: 'points_asc', label: 'Poin Terendah' },
+  { id: 'points_desc', label: 'Poin Tertinggi' },
 ];
 
+const POINT_RANGE_PRESETS = [
+  { id: 'low', label: '≤ 400 Poin', min: '', max: '400' },
+  { id: 'mid', label: '401–550 Poin', min: '401', max: '550' },
+  { id: 'high', label: '> 550 Poin', min: '551', max: '' },
+] as const;
+
+type FloatingPanelKey = 'A' | 'B' | null;
+
 export default function StorePage() {
-  const { isAuthenticated } = useAuthStore();
-  const addStoreItem = useCartStore((s) => s.addStoreItem);
-  const storeCartItems = useCartStore((s) => s.storeItems);
-  const setCartOpen = useCartStore((s) => s.setOpen);
-  const [products, setProducts] = useState<StoreProduct[]>([]);
+  const [products, setProducts] = useState<StoreProductItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeCategory, setActiveCategory] = useState('all');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [userPoints, setUserPoints] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const fetchProducts = async () => {
+  const [search, setSearch] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [sortBy, setSortBy] = useState<PointSortOption>('default');
+  const [minPointsInput, setMinPointsInput] = useState('');
+  const [maxPointsInput, setMaxPointsInput] = useState('');
+
+  const [view, setView] = useState<ViewMode>('grid');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState<number>(10);
+
+  // Bottom-left floating side panels: A = Cari Produk, B = Kategori & Poin
+  const [openPanel, setOpenPanel] = useState<FloatingPanelKey>(null);
+
+  const resultsRef = useRef<HTMLDivElement | null>(null);
+  const floatingDockRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Fetch all active products once for snappy local filtering, sorting & pagination
+  useEffect(() => {
+    let active = true;
     setLoading(true);
-    try {
-      const params: any = {};
-      if (activeCategory !== 'all') {
-        params.category = activeCategory;
+    setError(null);
+    apiClient.store
+      .products()
+      .then((res) => {
+        if (!active) return;
+        const items = res.data?.data || res.data || [];
+        setProducts(Array.isArray(items) ? items : []);
+      })
+      .catch(() => {
+        if (!active) return;
+        setProducts([]);
+        setError('Produk Store belum dapat dimuat saat ini.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Auto-focus search input when Panel A opens
+  useEffect(() => {
+    if (openPanel === 'A') {
+      const id = window.setTimeout(() => searchInputRef.current?.focus(), 80);
+      return () => window.clearTimeout(id);
+    }
+  }, [openPanel]);
+
+  // Close open floating panel on outside pointer or Escape key
+  useEffect(() => {
+    if (!openPanel) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (floatingDockRef.current && !floatingDockRef.current.contains(event.target as Node)) {
+        setOpenPanel(null);
       }
-      if (searchQuery.trim()) {
-        params.search = searchQuery.trim();
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenPanel(null);
       }
-      const res = await apiClient.store.products(params);
-      const items = res.data?.data || res.data || [];
-      setProducts(Array.isArray(items) ? items : []);
-    } catch (err) {
-      console.error('Failed to load store products:', err);
-      setProducts([]);
-    } finally {
-      setLoading(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openPanel]);
+
+  const parsedMinPoints = minPointsInput.trim() === '' ? null : Number(minPointsInput);
+  const parsedMaxPoints = maxPointsInput.trim() === '' ? null : Number(maxPointsInput);
+  const validMinPoints =
+    parsedMinPoints !== null && Number.isFinite(parsedMinPoints) && parsedMinPoints >= 0
+      ? parsedMinPoints
+      : null;
+  const validMaxPoints =
+    parsedMaxPoints !== null && Number.isFinite(parsedMaxPoints) && parsedMaxPoints >= 0
+      ? parsedMaxPoints
+      : null;
+
+  const hasPointRange = validMinPoints !== null || validMaxPoints !== null;
+  const normalizedSearch = search.trim().toLocaleLowerCase('id-ID');
+
+  const filteredAndSorted = useMemo(() => {
+    const filtered = products.filter((product) => {
+      const catLabel = getStoreCategoryMeta(product.category).label;
+      const matchesSearch =
+        !normalizedSearch ||
+        [product.name, product.description ?? '', product.category ?? '', catLabel].some((value) =>
+          value.toLocaleLowerCase('id-ID').includes(normalizedSearch)
+        );
+
+      const matchesCategory =
+        !selectedCategory ||
+        String(product.category ?? '').toLowerCase() === selectedCategory.toLowerCase();
+
+      const pts = Number(product.price_points ?? 0);
+      const matchesMin = validMinPoints === null || pts >= validMinPoints;
+      const matchesMax = validMaxPoints === null || pts <= validMaxPoints;
+
+      return matchesSearch && matchesCategory && matchesMin && matchesMax;
+    });
+
+    if (sortBy === 'points_asc') {
+      return [...filtered].sort((a, b) => Number(a.price_points ?? 0) - Number(b.price_points ?? 0));
+    }
+    if (sortBy === 'points_desc') {
+      return [...filtered].sort((a, b) => Number(b.price_points ?? 0) - Number(a.price_points ?? 0));
+    }
+    return filtered;
+  }, [products, normalizedSearch, selectedCategory, validMinPoints, validMaxPoints, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredAndSorted.length / perPage));
+  const safePage = Math.min(page, totalPages);
+  const startIndex = (safePage - 1) * perPage;
+  const endIndex = Math.min(startIndex + perPage, filteredAndSorted.length);
+  const paginated = filteredAndSorted.slice(startIndex, endIndex);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, selectedCategory, sortBy, minPointsInput, maxPointsInput, perPage]);
+
+  const searchActive = Boolean(search.trim());
+  const filterActiveCount =
+    (selectedCategory ? 1 : 0) + (sortBy !== 'default' ? 1 : 0) + (hasPointRange ? 1 : 0);
+  const hasAnyFilter = searchActive || filterActiveCount > 0;
+
+  const resetPointFilters = () => {
+    setSortBy('default');
+    setMinPointsInput('');
+    setMaxPointsInput('');
+  };
+
+  const resetAllFilters = () => {
+    setSearch('');
+    setSelectedCategory(null);
+    resetPointFilters();
+    setOpenPanel(null);
+  };
+
+  const handlePageChange = (nextPage: number) => {
+    const clamped = Math.max(1, Math.min(nextPage, totalPages));
+    setPage(clamped);
+    if (resultsRef.current) {
+      const top = resultsRef.current.getBoundingClientRect().top + window.scrollY - 96;
+      window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
     }
   };
 
-  const fetchUserPoints = async () => {
-    if (!isAuthenticated) return;
-    try {
-      const res = await apiClient.points.me();
-      if (res.data && typeof res.data.balance === 'number') {
-        setUserPoints(res.data.balance);
-      }
-    } catch {
-      // ignore
+  const visiblePageNumbers = useMemo(() => {
+    const pages: number[] = [];
+    const windowStart = Math.max(1, safePage - 2);
+    const windowEnd = Math.min(totalPages, windowStart + 4);
+    for (let p = windowStart; p <= windowEnd; p += 1) {
+      pages.push(p);
     }
-  };
+    return pages;
+  }, [safePage, totalPages]);
 
-  useEffect(() => {
-    fetchProducts();
-  }, [activeCategory]);
+  const activeCategoryLabel = selectedCategory
+    ? STORE_CATEGORIES.find((c) => c.id === selectedCategory)?.label ?? selectedCategory
+    : null;
 
-  useEffect(() => {
-    fetchUserPoints();
-  }, [isAuthenticated]);
+  const activeSortLabel =
+    sortBy === 'points_asc'
+      ? 'Poin Terendah'
+      : sortBy === 'points_desc'
+        ? 'Poin Tertinggi'
+        : null;
 
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    fetchProducts();
-  };
+  const activePointRangeLabel = useMemo(() => {
+    if (validMinPoints !== null && validMaxPoints !== null) {
+      return `${validMinPoints.toLocaleString('id-ID')}–${validMaxPoints.toLocaleString('id-ID')} Poin`;
+    }
+    if (validMinPoints !== null) {
+      return `≥ ${validMinPoints.toLocaleString('id-ID')} Poin`;
+    }
+    if (validMaxPoints !== null) {
+      return `≤ ${validMaxPoints.toLocaleString('id-ID')} Poin`;
+    }
+    return null;
+  }, [validMinPoints, validMaxPoints]);
 
   return (
-    <div className="space-y-8 pb-16">
-      {/* Hero Header Banner */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-900 via-zinc-900 to-amber-950 p-8 text-white shadow-2xl md:p-12">
-        <div className="absolute -right-16 -top-16 size-80 rounded-full bg-amber-500/10 blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-16 -left-16 size-80 rounded-full bg-indigo-500/10 blur-3xl pointer-events-none" />
+    <main className="mx-auto w-full max-w-7xl px-4 pb-44 pt-6 sm:px-6 md:pb-24 md:pt-8 lg:px-8">
+      {/* Gradient Hero Banner — Pure Store Catalog (no points balance or order history buttons) */}
+      <header className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-amber-600 via-zinc-900 to-indigo-950 p-7 text-white shadow-xl sm:p-10 md:p-12">
+        <div
+          className="pointer-events-none absolute -right-20 -top-20 size-72 rounded-full bg-amber-400/20 blur-3xl"
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute -bottom-24 -left-16 size-72 rounded-full bg-indigo-500/25 blur-3xl"
+          aria-hidden="true"
+        />
 
-        <div className="relative z-10 flex flex-col justify-between gap-6 md:flex-row md:items-center">
-          <div className="max-w-2xl space-y-3">
-            <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/30 bg-amber-400/10 px-3 py-1 text-xs font-semibold tracking-wide text-amber-300">
-              <Sparkles className="size-3.5" /> Arkanin Reward Store
-            </div>
-            <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl md:text-5xl">
-              Tukar Poin & Belanja Materi Pembelajaran
-            </h1>
-            <p className="text-sm text-zinc-300 sm:text-base">
-              Raih poin dari kelulusan CBT, presensi kelas, dan cashback. Tukarkan langsung dengan buku fisik cetak, modul latihan eksklusif, dan merchandise resmi Arkanin.
-            </p>
-          </div>
+        <div className="relative z-10 max-w-2xl space-y-3">
+          <p className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-amber-300">
+            <Sparkles className="size-3.5" />
+            Katalog Store Arkanin
+          </p>
+          <h1 className="text-balance text-3xl font-bold tracking-tight sm:text-4xl lg:text-5xl">
+            Produk Fisik &amp; Reward
+          </h1>
+          <p className="text-sm leading-relaxed text-zinc-200 sm:text-base">
+            Jelajahi buku fisik, modul cetak, dan merchandise resmi Arkanin. Tukar dengan poin belajar Anda atau lanjutkan pembayaran tunai langsung saat checkout.
+          </p>
+        </div>
+      </header>
 
-          <div className="flex flex-col items-start gap-3 sm:flex-row md:flex-col md:items-end">
-            {isAuthenticated ? (
-              <div className="flex items-center gap-4 rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-md">
-                <div className="flex size-12 items-center justify-center rounded-xl bg-amber-500/20 text-amber-400">
-                  <Coins className="size-6" />
-                </div>
-                <div>
-                  <p className="text-xs text-zinc-400">Saldo Poin Anda</p>
-                  <p className="text-2xl font-black text-amber-400">
-                    {userPoints !== null ? `${userPoints.toLocaleString('id-ID')} Poin` : '...'}
-                  </p>
-                  <Link href="/points" className="text-xs text-indigo-300 underline hover:text-indigo-200">
-                    Lihat riwayat & leaderboard &rarr;
-                  </Link>
-                </div>
-              </div>
-            ) : (
-              <Button asChild className="rounded-xl bg-amber-500 text-zinc-950 font-bold hover:bg-amber-400">
-                <Link href="/auth/login?redirect=/store">Masuk untuk Cek Poin</Link>
-              </Button>
-            )}
+      {/* Catalog Toolbar + Active Filter Summary Chips + ViewToggle */}
+      <div
+        ref={resultsRef}
+        className="mb-5 mt-8 flex flex-col gap-3 border-b border-border/70 pb-4 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+          <p className="text-muted-foreground tabular-nums">
+            <span className="font-semibold text-foreground">{filteredAndSorted.length}</span> produk tersedia
+          </p>
 
-            {isAuthenticated && (
-              <Button asChild variant="outline" size="sm" className="border-white/20 bg-white/5 text-white hover:bg-white/10">
-                <Link href="/store/orders">
-                  <ShoppingBag className="mr-2 size-4" /> Riwayat Pesanan Saya
-                </Link>
-              </Button>
-            )}
-          </div>
+          {searchActive && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+            >
+              <Search className="size-3 text-muted-foreground" />
+              <span className="max-w-[160px] truncate">{search.trim()}</span>
+              <X className="size-3 opacity-70" />
+            </button>
+          )}
+
+          {activeCategoryLabel && (
+            <button
+              type="button"
+              onClick={() => setSelectedCategory(null)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 text-xs font-medium text-indigo-800 transition-colors hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-300"
+            >
+              <span className="size-1.5 rounded-[1px] bg-indigo-500" aria-hidden="true" />
+              <span>{activeCategoryLabel}</span>
+              <X className="size-3 opacity-70" />
+            </button>
+          )}
+
+          {activeSortLabel && (
+            <button
+              type="button"
+              onClick={() => setSortBy('default')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-300"
+            >
+              <ArrowUpDown className="size-3" />
+              <span>{activeSortLabel}</span>
+              <X className="size-3 opacity-70" />
+            </button>
+          )}
+
+          {activePointRangeLabel && (
+            <button
+              type="button"
+              onClick={() => {
+                setMinPointsInput('');
+                setMaxPointsInput('');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-300"
+            >
+              <Coins className="size-3" />
+              <span>{activePointRangeLabel}</span>
+              <X className="size-3 opacity-70" />
+            </button>
+          )}
+
+          {hasAnyFilter && (
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="inline-flex items-center gap-1 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+            >
+              <RotateCcw className="size-3" />
+              Reset
+            </button>
+          )}
+        </div>
+
+        <div className="shrink-0 self-end sm:self-auto">
+          <ViewToggle view={view} onViewChange={setView} />
         </div>
       </div>
 
-      {/* Filter & Search Bar */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        {/* Category Pills */}
-        <div className="flex flex-wrap gap-2">
-          {CATEGORIES.map((cat) => {
-            const Icon = cat.icon;
-            const isActive = activeCategory === cat.id;
-            return (
-              <Button
-                key={cat.id}
-                variant={isActive ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => setActiveCategory(cat.id)}
-                className={`rounded-full transition-all ${
-                  isActive
-                    ? 'bg-primary text-primary-foreground shadow-md'
-                    : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white'
-                }`}
-              >
-                <Icon className="mr-1.5 size-3.5" />
-                {cat.label}
-              </Button>
-            );
-          })}
-        </div>
-
-        {/* Search */}
-        <form onSubmit={handleSearch} className="relative w-full sm:w-72">
-          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-400" />
-          <Input
-            placeholder="Cari buku, merchandise..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-9 pr-4 rounded-full"
-          />
-        </form>
-      </div>
-
-      {/* Product Grid */}
-      {loading ? (
-        <div className="py-20">
-          <PageLoader text="Memuat katalog Store..." />
-        </div>
-      ) : products.length === 0 ? (
-        <div className="grid min-h-72 place-items-center rounded-3xl border border-dashed border-zinc-300 p-10 text-center dark:border-zinc-800">
-          <div className="max-w-md space-y-3">
-            <Package className="mx-auto size-12 text-zinc-400" />
-            <h3 className="text-lg font-bold text-zinc-800 dark:text-zinc-200">Belum ada produk di etalase</h3>
-            <p className="text-sm text-zinc-500">
-              {searchQuery
-                ? `Tidak ditemukan produk dengan kata kunci "${searchQuery}".`
-                : 'Produk untuk kategori ini sedang disiapkan. Silakan cek kembali nanti.'}
-            </p>
-            {searchQuery && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setSearchQuery('');
-                  fetchProducts();
-                }}
-              >
-                Reset Pencarian
-              </Button>
-            )}
-          </div>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {products.map((product) => {
-            const hasPoints = product.price_points > 0;
-            const hasCash = product.price_cash && Number(product.price_cash) > 0;
-            const isOutOfStock = product.stock <= 0;
-
-            return (
-              <Card
-                key={product.id}
-                className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-zinc-200/80 bg-white/70 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-xl dark:border-zinc-800/80 dark:bg-zinc-900/60 backdrop-blur-sm"
-              >
-                <div>
-                  {/* Image Container */}
-                  <div className="relative aspect-[4/3] w-full overflow-hidden bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center">
-                    {product.image_url ? (
-                      <img
-                        src={product.image_url}
-                        alt={product.name}
-                        className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                      />
-                    ) : (
-                      <div className="flex flex-col items-center gap-2 text-zinc-400">
-                        <Package className="size-12 stroke-1" />
-                        <span className="text-xs font-medium">Arkanin Official</span>
-                      </div>
-                    )}
-
-                    {/* Stock Badge */}
-                    <div className="absolute right-3 top-3">
-                      {isOutOfStock ? (
-                        <Badge variant="destructive" className="shadow-sm">
-                          Stok Habis
-                        </Badge>
-                      ) : (
-                        <Badge variant="secondary" className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium">
-                          Stok: {product.stock}
-                        </Badge>
-                      )}
-                    </div>
-
-                    {/* Category Tag */}
-                    {product.category && (
-                      <div className="absolute left-3 top-3">
-                        <Badge variant="outline" className="bg-white/80 dark:bg-zinc-900/80 text-xs backdrop-blur-md">
-                          {product.category === 'book' ? 'Buku' : product.category === 'module' ? 'Modul' : 'Merch'}
-                        </Badge>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Body */}
-                  <CardHeader className="p-5 pb-2">
-                    <CardTitle className="line-clamp-1 text-base font-bold group-hover:text-primary transition-colors">
-                      {product.name}
-                    </CardTitle>
-                    {product.description && (
-                      <p className="line-clamp-2 text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                        {product.description}
-                      </p>
-                    )}
-                  </CardHeader>
-                </div>
-
-                {/* Footer Pricing & CTA */}
-                <CardFooter className="flex flex-col gap-3 p-5 pt-3 border-t border-zinc-100 dark:border-zinc-800/60 mt-auto">
-                  <div className="flex w-full items-center justify-between">
-                    <div>
-                      {hasPoints && (
-                        <div className="flex items-center gap-1 text-sm font-extrabold text-amber-500">
-                          <Coins className="size-4" />
-                          <span>{product.price_points.toLocaleString('id-ID')} Poin</span>
-                        </div>
-                      )}
-                      {hasCash && (
-                        <p className={`text-xs ${hasPoints ? 'text-zinc-400 line-through mt-0.5' : 'text-sm font-bold text-zinc-800 dark:text-zinc-200'}`}>
-                          {currency(product.price_cash)}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        type="button"
-                        variant={storeCartItems.some((c) => c.id === product.id) ? 'secondary' : 'outline'}
-                        size="icon"
-                        disabled={isOutOfStock}
-                        aria-label={`Tambah ${product.name} ke keranjang`}
-                        title={storeCartItems.some((c) => c.id === product.id) ? 'Sudah di keranjang — tambah atau buka' : 'Tambah ke keranjang'}
-                        onClick={() => {
-                          if (storeCartItems.some((c) => c.id === product.id)) {
-                            setCartOpen(true);
-                            return;
-                          }
-                          addStoreItem(product, 1);
-                          alertActions.success('Masuk keranjang', `${product.name} ditambahkan ke keranjang belanja.`);
-                        }}
-                        className="size-9 rounded-xl"
-                      >
-                        {storeCartItems.some((c) => c.id === product.id) ? (
-                          <Check className="size-4 text-emerald-600 dark:text-emerald-400" />
-                        ) : (
-                          <ShoppingCart className="size-4" />
-                        )}
-                      </Button>
-                      <Button
-                        asChild
-                        size="sm"
-                        disabled={isOutOfStock}
-                        className="rounded-xl shadow-sm transition-all"
-                      >
-                        <Link href={`/store/${product.slug}`}>
-                          Beli <ArrowRight className="ml-1 size-3.5" />
-                        </Link>
-                      </Button>
-                    </div>
-                  </div>
-                </CardFooter>
-              </Card>
-            );
-          })}
+      {/* Error Notice */}
+      {error && (
+        <div
+          role="alert"
+          className="mb-6 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive"
+        >
+          {error}
         </div>
       )}
-    </div>
+
+      {/* Product Grid / List */}
+      {loading && products.length === 0 ? (
+        <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4">
+          {[1, 2, 3, 4].map((item) => (
+            <StoreProductCardSkeleton key={item} />
+          ))}
+        </div>
+      ) : paginated.length > 0 ? (
+        <div
+          className={
+            view === 'grid'
+              ? 'grid gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4'
+              : 'grid gap-2.5 sm:gap-3'
+          }
+        >
+          {paginated.map((product, index) => (
+            <StoreProductCard
+              key={product.id}
+              product={product}
+              index={index}
+              layout={view}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="grid min-h-72 place-items-center rounded-2xl border border-dashed border-border bg-card/50 p-6 text-center">
+          <div>
+            <Package className="mx-auto mb-3 size-8 text-muted-foreground" />
+            <h2 className="text-base font-semibold text-foreground">
+              Produk tidak ditemukan
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Buka panel kiri bawah untuk mengubah pencarian, kategori, urutan, atau rentang poin.
+            </p>
+            {hasAnyFilter && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={resetAllFilters}
+                className="mt-4 min-h-10"
+              >
+                <RotateCcw className="mr-2 size-4" />
+                Reset semua filter
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Pagination */}
+      {filteredAndSorted.length > 0 && (
+        <nav
+          aria-label="Navigasi halaman katalog store"
+          className="mt-8 flex flex-col gap-4 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between md:pl-16"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-start">
+            <p className="text-xs text-muted-foreground tabular-nums sm:text-sm">
+              Menampilkan <span className="font-medium text-foreground">{startIndex + 1}</span>–
+              <span className="font-medium text-foreground">{endIndex}</span> dari{' '}
+              <span className="font-medium text-foreground">{filteredAndSorted.length}</span> produk
+            </p>
+
+            <div className="flex items-center gap-2">
+              <span className="whitespace-nowrap text-xs text-muted-foreground">Per halaman:</span>
+              <Select
+                value={String(perPage)}
+                onValueChange={(value) => setPerPage(Number(value))}
+              >
+                <SelectTrigger
+                  aria-label="Jumlah produk per halaman"
+                  className="h-9 w-[76px] bg-card text-xs tabular-nums"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="border-border bg-popover text-popover-foreground">
+                  {PAGE_SIZE_OPTIONS.map((size) => (
+                    <SelectItem key={size} value={String(size)} className="text-xs tabular-nums">
+                      {size}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={safePage <= 1 || loading}
+              onClick={() => handlePageChange(safePage - 1)}
+              className="min-h-11 gap-1 px-3.5 text-xs sm:min-h-9"
+            >
+              <ChevronLeft className="size-4" />
+              Prev
+            </Button>
+
+            <span className="px-2 text-xs font-medium text-muted-foreground tabular-nums sm:hidden">
+              Hal {safePage} / {totalPages}
+            </span>
+
+            <div className="hidden items-center gap-1 sm:flex">
+              {visiblePageNumbers.map((pageNum) => {
+                const isActive = pageNum === safePage;
+                return (
+                  <Button
+                    key={pageNum}
+                    type="button"
+                    variant={isActive ? 'default' : 'outline'}
+                    size="icon"
+                    disabled={loading}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => handlePageChange(pageNum)}
+                    className="size-9 text-xs tabular-nums"
+                  >
+                    {pageNum}
+                  </Button>
+                );
+              })}
+            </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={safePage >= totalPages || loading}
+              onClick={() => handlePageChange(safePage + 1)}
+              className="min-h-11 gap-1 px-3.5 text-xs sm:min-h-9"
+            >
+              Next
+              <ChevronRight className="size-4" />
+            </Button>
+          </div>
+        </nav>
+      )}
+
+      {/* Mobile backdrop only when a panel is open */}
+      <AnimatePresence>
+        {openPanel && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[1px] md:hidden"
+            aria-hidden="true"
+            onClick={() => setOpenPanel(null)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Bottom-Left Floating Side Panels A (Search) & B (Kategori & Poin) */}
+      <div
+        ref={floatingDockRef}
+        aria-label="Panel pencarian dan filter store mengambang"
+        className="fixed bottom-[76px] left-3 z-40 md:bottom-6 md:left-6"
+      >
+        <AnimatePresence>
+          {openPanel && (
+            <motion.div
+              key={openPanel}
+              initial={{ opacity: 0, y: 10, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.97 }}
+              transition={{ duration: 0.16 }}
+              className="absolute bottom-full left-0 mb-2.5 max-h-[60vh] w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border border-border bg-card/98 p-4 shadow-xl backdrop-blur-md md:bottom-0 md:left-full md:mb-0 md:ml-3 md:max-h-[74vh] md:w-[356px]"
+            >
+              {/* Panel Header */}
+              <div className="mb-3 flex items-center justify-between gap-2 border-b border-border pb-2.5">
+                <div className="flex items-center gap-2">
+                  {openPanel === 'A' ? (
+                    <Search className="size-4 text-primary" />
+                  ) : (
+                    <Layers className="size-4 text-indigo-600 dark:text-indigo-400" />
+                  )}
+                  <span className="text-sm font-semibold text-foreground">
+                    {openPanel === 'A' ? 'Cari Produk Store' : 'Kategori & Filter Poin'}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {((openPanel === 'A' && searchActive) ||
+                    (openPanel === 'B' && filterActiveCount > 0)) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (openPanel === 'A') setSearch('');
+                        else {
+                          setSelectedCategory(null);
+                          resetPointFilters();
+                        }
+                      }}
+                      className="rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      Reset
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setOpenPanel(null)}
+                    aria-label="Tutup panel"
+                    className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <X className="size-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Panel Body */}
+              {openPanel === 'A' ? (
+                <div className="space-y-3">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      ref={searchInputRef}
+                      value={search}
+                      onChange={(event) => setSearch(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') setOpenPanel(null);
+                      }}
+                      placeholder="Cari buku, modul, merchandise..."
+                      className="min-h-11 bg-background pl-9 pr-9 text-sm"
+                    />
+                    {search && (
+                      <button
+                        type="button"
+                        onClick={() => setSearch('')}
+                        aria-label="Hapus kata kunci"
+                        className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="size-4" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span className="tabular-nums">{filteredAndSorted.length} produk cocok</span>
+                    <button
+                      type="button"
+                      onClick={() => setOpenPanel(null)}
+                      className="font-medium text-foreground underline underline-offset-2"
+                    >
+                      Lihat hasil
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {/* Category */}
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Kategori Produk
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {STORE_CATEGORIES.map((cat) => {
+                        const Icon = cat.icon;
+                        const isActive = selectedCategory === cat.id;
+                        return (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() =>
+                              setSelectedCategory((prev) => (prev === cat.id ? null : cat.id))
+                            }
+                            className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+                              isActive
+                                ? 'border-indigo-600 bg-indigo-600 text-white dark:border-indigo-500 dark:bg-indigo-500'
+                                : 'border-border bg-background text-foreground hover:bg-muted'
+                            }`}
+                          >
+                            <Icon className="size-3.5" />
+                            <span>{cat.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Sort by Points */}
+                  <div className="space-y-2 border-t border-border pt-3">
+                    <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      <ArrowUpDown className="size-3" />
+                      Urutkan Berdasarkan Poin
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {POINT_SORT_OPTIONS.map((opt) => {
+                        const isActive = sortBy === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setSortBy(opt.id)}
+                            className={`inline-flex min-h-9 items-center rounded-lg border px-3 text-xs font-medium transition-colors ${
+                              isActive
+                                ? 'border-amber-600 bg-amber-600 text-white dark:border-amber-500 dark:bg-amber-500'
+                                : 'border-border bg-background text-foreground hover:bg-muted'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Point Range Presets + Custom Min/Max */}
+                  <div className="space-y-2.5 border-t border-border pt-3">
+                    <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      <Coins className="size-3" />
+                      Rentang Poin
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {POINT_RANGE_PRESETS.map((preset) => {
+                        const isActive =
+                          minPointsInput === preset.min && maxPointsInput === preset.max;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              if (isActive) {
+                                setMinPointsInput('');
+                                setMaxPointsInput('');
+                              } else {
+                                setMinPointsInput(preset.min);
+                                setMaxPointsInput(preset.max);
+                              }
+                            }}
+                            className={`inline-flex min-h-8 items-center rounded-lg border px-2.5 text-xs font-medium tabular-nums transition-colors ${
+                              isActive
+                                ? 'border-amber-600 bg-amber-600 text-white dark:border-amber-500 dark:bg-amber-500'
+                                : 'border-border bg-background text-foreground hover:bg-muted'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 pt-0.5">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="store-min-points"
+                          className="text-[11px] text-muted-foreground"
+                        >
+                          Poin Min
+                        </label>
+                        <Input
+                          id="store-min-points"
+                          type="number"
+                          min={0}
+                          inputMode="numeric"
+                          placeholder="0"
+                          value={minPointsInput}
+                          onChange={(e) => setMinPointsInput(e.target.value)}
+                          className="h-9 bg-background text-xs tabular-nums"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="store-max-points"
+                          className="text-[11px] text-muted-foreground"
+                        >
+                          Poin Maks
+                        </label>
+                        <Input
+                          id="store-max-points"
+                          type="number"
+                          min={0}
+                          inputMode="numeric"
+                          placeholder="Tanpa batas"
+                          value={maxPointsInput}
+                          onChange={(e) => setMaxPointsInput(e.target.value)}
+                          className="h-9 bg-background text-xs tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Vertical Icon Trigger Stack */}
+        <div className="flex flex-col items-start gap-2">
+          <button
+            type="button"
+            onClick={() => setOpenPanel((prev) => (prev === 'A' ? null : 'A'))}
+            aria-expanded={openPanel === 'A'}
+            aria-label="Cari produk store"
+            title="Cari produk"
+            className={`group relative flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              openPanel === 'A' || searchActive
+                ? 'border-primary bg-primary text-primary-foreground'
+                : 'border-border bg-card/95 text-foreground hover:bg-card'
+            }`}
+          >
+            {openPanel === 'A' ? (
+              <X className="size-4 shrink-0" />
+            ) : (
+              <Search className="size-4 shrink-0" />
+            )}
+            <span
+              className={`overflow-hidden whitespace-nowrap transition-all duration-200 ${
+                openPanel === 'A'
+                  ? 'ml-2 max-w-[90px] opacity-100'
+                  : 'ml-0 max-w-0 opacity-0 md:group-hover:ml-2 md:group-hover:max-w-[90px] md:group-hover:opacity-100'
+              }`}
+            >
+              Cari
+            </span>
+            {searchActive && (
+              <span
+                className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-card bg-emerald-500"
+                aria-label="Pencarian aktif"
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setOpenPanel((prev) => (prev === 'B' ? null : 'B'))}
+            aria-expanded={openPanel === 'B'}
+            aria-label="Filter kategori, urutan, dan rentang poin"
+            title="Kategori & Filter Poin"
+            className={`group relative flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              openPanel === 'B' || filterActiveCount > 0
+                ? 'border-indigo-600 bg-indigo-600 text-white dark:border-indigo-500 dark:bg-indigo-500'
+                : 'border-border bg-card/95 text-foreground hover:bg-card'
+            }`}
+          >
+            {openPanel === 'B' ? (
+              <X className="size-4 shrink-0" />
+            ) : (
+              <Layers className="size-4 shrink-0" />
+            )}
+            <span
+              className={`overflow-hidden whitespace-nowrap transition-all duration-200 ${
+                openPanel === 'B'
+                  ? 'ml-2 max-w-[110px] opacity-100'
+                  : 'ml-0 max-w-0 opacity-0 md:group-hover:ml-2 md:group-hover:max-w-[110px] md:group-hover:opacity-100'
+              }`}
+            >
+              Kategori &amp; Poin
+            </span>
+            {filterActiveCount > 0 && (
+              <span
+                className="absolute -right-1 -top-1 inline-flex size-[18px] items-center justify-center rounded-full border-2 border-card bg-indigo-700 text-[10px] font-bold text-white tabular-nums dark:bg-white dark:text-indigo-700"
+                aria-label={`${filterActiveCount} filter aktif`}
+              >
+                {filterActiveCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+    </main>
   );
 }
