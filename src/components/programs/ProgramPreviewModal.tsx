@@ -6,21 +6,13 @@ import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
-  Award,
-  BookOpen,
-  CalendarClock,
   Check,
   ChevronDown,
-  ClipboardCheck,
-  ExternalLink,
-  FileQuestion,
-  Info,
   KeyRound,
   Layers,
   Lock,
   LockOpen,
   ShoppingCart,
-  Video,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -30,23 +22,21 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  getComponentIcon,
+  getTemplateLabel,
+  groupComponentsIntoLearningPaths,
+  isItemFreeAccess,
+} from '@/components/programs/ProgramLearningPathView';
 import { alertActions } from '@/store/useAlertStore';
 import { useCartStore } from '@/store/useCartStore';
-import type { Program, ProgramComponent } from '@/types/sales';
+import type { Program } from '@/types/sales';
 
 interface ProgramPreviewModalProps {
   program: Program;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onOpenEnrollment: () => void;
-}
-
-interface LearningPathGroup {
-  key: string;
-  title: string;
-  order: number;
-  isFreeAccess: boolean;
-  items: ProgramComponent[];
 }
 
 function formatCurrency(value?: string | number | null): string {
@@ -57,102 +47,6 @@ function formatCurrency(value?: string | number | null): string {
     currency: 'IDR',
     maximumFractionDigits: 0,
   }).format(amount);
-}
-
-function getComponentIcon(icon?: string | null) {
-  switch ((icon ?? '').toLowerCase()) {
-    case 'bookopen':
-      return BookOpen;
-    case 'filequestion':
-      return FileQuestion;
-    case 'video':
-      return Video;
-    case 'award':
-      return Award;
-    case 'info':
-      return Info;
-    case 'externallink':
-      return ExternalLink;
-    case 'clipboardcheck':
-      return ClipboardCheck;
-    case 'calendarclock':
-      return CalendarClock;
-    default:
-      return Layers;
-  }
-}
-
-function getTemplateLabel(component: ProgramComponent): string {
-  const template = component.handler_template;
-  if (!template) return component.name;
-  switch (template) {
-    case 'INFORMATION':
-      return 'Informasi & Panduan';
-    case 'EXTERNAL_LINK':
-      return 'Tautan Eksternal';
-    case 'FILE_DOWNLOAD':
-      return 'Unduhan Modul';
-    case 'EMBEDDED_PAGE':
-      return 'Halaman Terintegrasi';
-    case 'VIDEO':
-      return 'Video / Kelas Live';
-    case 'FORM':
-      return 'Formulir';
-    case 'IFRAME':
-      return 'Modul Interaktif';
-    case 'NATIVE':
-      return 'Fitur Terpadu';
-    default:
-      return component.name;
-  }
-}
-
-function isItemFreeAccess(component: ProgramComponent, isFreeProgram: boolean): boolean {
-  if (isFreeProgram) return true;
-  const cfg = component.configuration ?? {};
-  return cfg.is_free_access === true;
-}
-
-function groupComponentsIntoLearningPaths(
-  components: ProgramComponent[],
-  isFreeProgram: boolean
-): LearningPathGroup[] {
-  const map = new Map<string, LearningPathGroup>();
-
-  components.forEach((component, idx) => {
-    const cfg = component.configuration ?? {};
-    const rawPath =
-      typeof cfg.learning_path === 'string' && cfg.learning_path.trim().length > 0
-        ? cfg.learning_path.trim()
-        : idx < 2
-          ? 'Learning Path 1 · Pengenalan & Fondasi'
-          : 'Learning Path 2 · Modul & Evaluasi';
-    const rawOrder =
-      typeof cfg.learning_path_order === 'number'
-        ? cfg.learning_path_order
-        : idx < 2
-          ? 1
-          : 2;
-
-    const existing = map.get(rawPath);
-    const freeFlag = isItemFreeAccess(component, isFreeProgram);
-
-    if (existing) {
-      existing.items.push(component);
-      // Group is marked free-access (unlocked padlock) if all items inside are free
-      existing.isFreeAccess = existing.isFreeAccess && freeFlag;
-    } else {
-      map.set(rawPath, {
-        key: rawPath,
-        title: rawPath,
-        order: rawOrder,
-        isFreeAccess: freeFlag,
-        items: [component],
-      });
-    }
-  });
-
-  return Array.from(map.values()).sort((a, b) => a.order - b.order);
 }
 
 export function ProgramPreviewModal({
@@ -190,7 +84,11 @@ export function ProgramPreviewModal({
   );
 
   const learningPaths = useMemo(
-    () => groupComponentsIntoLearningPaths(enabledComponents, isFree),
+    () =>
+      groupComponentsIntoLearningPaths(enabledComponents, {
+        mode: 'preview',
+        isFreeProgram: isFree,
+      }),
     [enabledComponents, isFree]
   );
 
@@ -334,7 +232,7 @@ export function ProgramPreviewModal({
             <div className="space-y-2">
               {learningPaths.map((path) => {
                 const isExpanded = expandedKeys.includes(path.key);
-                const PadlockIcon = path.isFreeAccess ? LockOpen : Lock;
+                const PadlockIcon = path.allUnlocked ? LockOpen : Lock;
 
                 return (
                   <div
@@ -350,12 +248,12 @@ export function ProgramPreviewModal({
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span
                           className={`flex size-7 shrink-0 items-center justify-center rounded-lg ${
-                            path.isFreeAccess
+                            path.allUnlocked
                               ? 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
                               : 'bg-secondary text-muted-foreground'
                           }`}
                           title={
-                            path.isFreeAccess
+                            path.allUnlocked
                               ? 'Akses gratis tanpa enroll'
                               : 'Terkunci — perlu enroll atau beli program'
                           }
@@ -372,12 +270,12 @@ export function ProgramPreviewModal({
                             <span aria-hidden="true"> · </span>
                             <span
                               className={
-                                path.isFreeAccess
+                                path.allUnlocked
                                   ? 'font-medium text-emerald-700 dark:text-emerald-400'
                                   : ''
                               }
                             >
-                              {path.isFreeAccess ? 'Akses Gratis' : 'Perlu Enroll'}
+                              {path.allUnlocked ? 'Akses Gratis' : 'Perlu Enroll'}
                             </span>
                           </p>
                         </div>
@@ -402,7 +300,7 @@ export function ProgramPreviewModal({
                         >
                           <ul className="divide-y divide-border border-t border-border bg-card/70">
                             {path.items.map((component, idx) => {
-                              const Icon = getComponentIcon(component.icon);
+                              const Icon = getComponentIcon(component.icon, component.code);
                               const itemFree = isItemFreeAccess(component, isFree);
                               const ItemLockIcon = itemFree ? LockOpen : Lock;
                               const title = component.label?.trim() || component.name;

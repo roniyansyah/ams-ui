@@ -1,29 +1,46 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Progress } from '@/components/ui/progress';
 import {
   Trophy,
   Award,
   Medal,
-  Star,
+  Coins,
   CheckCircle2,
   Lock,
   ArrowLeft,
   Flame,
-  Zap,
-  BookOpen,
-  Target,
   Sparkles,
   Download,
   Share2,
+  RefreshCw,
 } from 'lucide-react';
+import { apiClient } from '@/lib/api';
 import { useAuthStore } from '@/store/useAuthStore';
+
+interface PointsLeaderboardUser {
+  user_id: number;
+  name: string;
+  avatar_url?: string | null;
+  total_earned: number;
+  balance: number;
+}
+
+function getInitials(name: string): string {
+  return name
+    .split(' ')
+    .map((n) => n[0])
+    .join('')
+    .toUpperCase()
+    .substring(0, 2);
+}
 
 interface BadgeItem {
   id: string;
@@ -133,6 +150,25 @@ const LEADERBOARD = [
 export default function AchievementsPage() {
   const { user } = useAuthStore();
   const [activeTab, setActiveTab] = useState<'badges' | 'certificates' | 'leaderboard'>('badges');
+  const [studentLeaderboard, setStudentLeaderboard] = useState<PointsLeaderboardUser[]>([]);
+  const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
+
+  const loadLeaderboard = async () => {
+    setLoadingLeaderboard(true);
+    try {
+      const leadRes = await apiClient.points.leaderboard();
+      setStudentLeaderboard(Array.isArray(leadRes.data) ? leadRes.data : []);
+    } catch (err) {
+      console.error('Failed to load student leaderboard:', err);
+      setStudentLeaderboard([]);
+    } finally {
+      setLoadingLeaderboard(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadLeaderboard();
+  }, []);
 
   const unlockedCount = BADGES.filter((b) => b.unlocked).length;
 
@@ -351,12 +387,128 @@ export default function AchievementsPage() {
         </TabsContent>
 
         {/* Tab 3: Leaderboard */}
-        <TabsContent value="leaderboard" className="outline-none focus:outline-none">
+        <TabsContent value="leaderboard" className="outline-none focus:outline-none space-y-5">
+          {/* Moved from /points: Live Leaderboard Siswa */}
+          <Card className="border-border/60 shadow-sm overflow-hidden">
+            <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                  <Trophy className="size-5 text-amber-500" />
+                  Leaderboard Siswa
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Peringkat pengumpul poin prestasi terbanyak (dipindahkan dari halaman Saldo &amp; Poin)
+                </CardDescription>
+              </div>
+              <div className="flex items-center gap-2">
+                <Badge variant="outline" className="text-xs">
+                  Top 20
+                </Badge>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void loadLeaderboard()}
+                  disabled={loadingLeaderboard}
+                  className="h-8 text-xs"
+                >
+                  <RefreshCw className={`mr-1.5 size-3.5 ${loadingLeaderboard ? 'animate-spin' : ''}`} />
+                  Segarkan
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="p-0">
+              {loadingLeaderboard && studentLeaderboard.length === 0 ? (
+                <div className="p-8 text-center text-xs text-muted-foreground">
+                  Memuat peringkat siswa...
+                </div>
+              ) : studentLeaderboard.length === 0 ? (
+                <div className="p-8 text-center text-xs text-muted-foreground">
+                  Belum ada data leaderboard siswa.
+                </div>
+              ) : (
+                <div className="divide-y divide-border/50">
+                  {studentLeaderboard.map((leader, index) => {
+                    const rank = index + 1;
+                    const isTop1 = rank === 1;
+                    const isTop2 = rank === 2;
+                    const isTop3 = rank === 3;
+                    const isMe = Boolean(user && Number(user.id) === Number(leader.user_id));
+
+                    return (
+                      <div
+                        key={leader.user_id}
+                        className={`flex items-center justify-between gap-3 px-4 py-3.5 transition-colors sm:px-6 ${
+                          isMe
+                            ? 'bg-primary/8'
+                            : isTop1
+                              ? 'bg-amber-500/10 dark:bg-amber-500/5'
+                              : isTop2
+                                ? 'bg-muted/50'
+                                : isTop3
+                                  ? 'bg-amber-700/5'
+                                  : 'hover:bg-muted/30'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="flex size-7 shrink-0 items-center justify-center text-xs font-black">
+                            {isTop1 ? (
+                              <span className="text-lg">🥇</span>
+                            ) : isTop2 ? (
+                              <span className="text-lg">🥈</span>
+                            ) : isTop3 ? (
+                              <span className="text-lg">🥉</span>
+                            ) : (
+                              <span className="text-muted-foreground tabular-nums">#{rank}</span>
+                            )}
+                          </div>
+
+                          <Avatar className="size-9 shrink-0 border border-border">
+                            <AvatarImage src={leader.avatar_url || undefined} />
+                            <AvatarFallback className="text-[11px] font-bold">
+                              {getInitials(leader.name)}
+                            </AvatarFallback>
+                          </Avatar>
+
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <p className="truncate text-sm font-semibold text-foreground">
+                                {leader.name}
+                              </p>
+                              {isMe && (
+                                <Badge
+                                  variant="outline"
+                                  className="border-primary/30 bg-primary/15 px-1.5 py-0 text-[10px] text-primary"
+                                >
+                                  Anda
+                                </Badge>
+                              )}
+                            </div>
+                            <span className="text-[11px] text-muted-foreground">Siswa Teladan</span>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 text-right">
+                          <span className="flex items-center justify-end gap-1 text-xs font-extrabold tabular-nums text-amber-600 dark:text-amber-400 sm:text-sm">
+                            <Coins className="size-3.5" />
+                            {leader.total_earned.toLocaleString('id-ID')}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground">poin diraih</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Existing Branch Tryout Leaderboard */}
           <Card className="border-border/60 shadow-sm">
             <CardHeader className="pb-3">
-              <CardTitle className="text-base font-semibold flex items-center gap-2">
-                <Trophy className="size-5 text-amber-500" />
-                Papan Peringkat Tryout & Belajar Cabang
+              <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                <Award className="size-5 text-primary" />
+                Papan Peringkat Tryout &amp; Belajar Cabang
               </CardTitle>
               <CardDescription className="text-xs">
                 Peringkat mingguan diperbarui otomatis berdasarkan rata-rata skor tryout CBT dan keaktifan modul.
@@ -367,20 +519,20 @@ export default function AchievementsPage() {
                 {LEADERBOARD.map((item) => (
                   <div
                     key={item.rank}
-                    className={`flex items-center justify-between py-3 px-2 rounded-xl transition-colors ${
-                      item.isMe ? 'bg-primary/10 border border-primary/30 my-1' : 'hover:bg-muted/30'
+                    className={`flex items-center justify-between rounded-xl px-2 py-3 transition-colors ${
+                      item.isMe ? 'my-1 border border-primary/30 bg-primary/10' : 'hover:bg-muted/30'
                     }`}
                   >
                     <div className="flex items-center gap-3">
                       <div
-                        className={`size-8 rounded-full flex items-center justify-center font-black text-xs ${
+                        className={`flex size-8 items-center justify-center rounded-full text-xs font-black ${
                           item.rank === 1
                             ? 'bg-amber-500 text-white'
                             : item.rank === 2
-                            ? 'bg-slate-400 text-white'
-                            : item.rank === 3
-                            ? 'bg-amber-700 text-white'
-                            : 'bg-muted text-muted-foreground'
+                              ? 'bg-slate-400 text-white'
+                              : item.rank === 3
+                                ? 'bg-amber-700 text-white'
+                                : 'bg-muted text-muted-foreground'
                         }`}
                       >
                         {item.rank}
@@ -391,7 +543,7 @@ export default function AchievementsPage() {
                             {item.name}
                           </span>
                           {item.isMe && (
-                            <Badge variant="outline" className="text-[10px] bg-primary/20 text-primary border-primary/30">
+                            <Badge variant="outline" className="border-primary/30 bg-primary/20 text-[10px] text-primary">
                               Anda
                             </Badge>
                           )}
@@ -402,7 +554,7 @@ export default function AchievementsPage() {
 
                     <div className="text-right">
                       <div className="text-sm font-black text-foreground">{item.score} Poin</div>
-                      <span className="text-[11px] text-muted-foreground font-mono">{item.xp}</span>
+                      <span className="font-mono text-[11px] text-muted-foreground">{item.xp}</span>
                     </div>
                   </div>
                 ))}

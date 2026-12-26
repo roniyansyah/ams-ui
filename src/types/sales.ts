@@ -273,7 +273,7 @@ export interface OrderItem {
 export interface Order {
   id: number;
   user_id: number;
-  status: 'pending' | 'paid' | 'failed' | 'expired';
+  status: 'pending' | 'paid' | 'refunded' | 'cancelled' | 'failed' | 'expired';
   subtotal?: string;
   discount_amount?: string;
   promo_code?: string | null;

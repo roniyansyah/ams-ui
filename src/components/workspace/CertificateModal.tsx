@@ -17,9 +17,10 @@ import { apiClient } from '@/lib/api';
 interface CertificateModalProps {
   accessId: number;
   programName: string;
+  triggerClassName?: string;
 }
 
-export function CertificateModal({ accessId, programName }: CertificateModalProps) {
+export function CertificateModal({ accessId, programName, triggerClassName }: CertificateModalProps) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<{
@@ -55,9 +56,13 @@ export function CertificateModal({ accessId, programName }: CertificateModalProp
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button variant="outline" size="sm" className="h-8 px-2 text-xs gap-1">
-          <Award className="size-3.5 text-amber-500" />
-          Sertifikat
+        <Button
+          variant="outline"
+          size="sm"
+          className={triggerClassName ?? 'h-8 gap-1 px-2 text-xs'}
+        >
+          <Award className="size-3.5 shrink-0 text-amber-500" />
+          <span>Sertifikat</span>
         </Button>
       </DialogTrigger>
 

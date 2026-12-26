@@ -358,6 +358,14 @@ export const apiClient = {
       const response = await api.post<ApiResponse<Order>>('/orders', payload);
       return response.data;
     },
+    cancelOrder: async (id: number | string, reason?: string) => {
+      const response = await api.post<ApiResponse<Order>>(`/orders/${id}/cancel`, { reason });
+      return response.data;
+    },
+    requestOrderRefund: async (id: number | string, reason?: string) => {
+      const response = await api.post<ApiResponse<Order>>(`/orders/${id}/refund`, { reason });
+      return response.data;
+    },
   },
 
   workspace: {
@@ -433,16 +441,23 @@ export const apiClient = {
     },
   },
 
-  // Wallet endpoints (Student & Mentor)
+  // Wallet endpoints (Unified Student & Mentor)
   wallet: {
     me: async () => {
       const response = await api.get<ApiResponse<{
         has_pin: boolean;
         is_pin_locked: boolean;
+        is_mentor?: boolean;
+        total_balance?: string;
+        total_pending_balance?: string;
         student_wallet: { id: number; balance: string; pending_balance: string };
         mentor_wallet: { id: number; balance: string; pending_balance: string };
         recent_transactions: any[];
       }>>('/wallet/me');
+      return response.data;
+    },
+    transactionDetail: async (id: number | string) => {
+      const response = await api.get<ApiResponse<any>>(`/wallet/transactions/${id}`);
       return response.data;
     },
     setPin: async (pin: string) => {
@@ -1402,8 +1417,13 @@ export const apiClient = {
         balance: number;
         total_earned: number;
         total_spent: number;
+        has_pin?: boolean;
         transactions: any;
       }>>('/points/me');
+      return response.data;
+    },
+    setPin: async (pin: string) => {
+      const response = await api.post<ApiResponse<{ has_pin: boolean }>>('/points/pin', { pin });
       return response.data;
     },
     leaderboard: async () => {
@@ -1511,8 +1531,20 @@ export const apiClient = {
       const response = await api.get<ApiResponse<any>>('/store/orders', { params });
       return response.data;
     },
-    orderDetail: async (id: number) => {
+    orderDetail: async (id: number | string) => {
       const response = await api.get<ApiResponse<any>>(`/store/orders/${id}`);
+      return response.data;
+    },
+    cancelOrder: async (id: number | string, reason?: string) => {
+      const response = await api.post<ApiResponse<any>>(`/store/orders/${id}/cancel`, { reason });
+      return response.data;
+    },
+    confirmReceived: async (id: number | string) => {
+      const response = await api.post<ApiResponse<any>>(`/store/orders/${id}/confirm-received`);
+      return response.data;
+    },
+    requestRefund: async (id: number | string, reason?: string) => {
+      const response = await api.post<ApiResponse<any>>(`/store/orders/${id}/refund`, { reason });
       return response.data;
     },
   },

@@ -58,6 +58,10 @@ export function userIsAdmin(user) {
   return userHasRole(user, ADMIN_ROLES);
 }
 
+export function userIsMentor(user) {
+  return userHasRole(user, ['mentor', 'mentor_utama', 'mentor_harian']);
+}
+
 export function userHasPermission(user, perm) {
   if (!user) return false;
   if (userIsSuperAdmin(user)) return true;
