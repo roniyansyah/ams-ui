@@ -1,5 +1,5 @@
 import express from 'express';
-import { fail, ok, userHasPermission, userIsSuperAdmin } from '../auth.mjs';
+import { fail, hashSecret, ok, userHasPermission, userIsSuperAdmin } from '../auth.mjs';
 import { computeRankInfo, ensureExpAccount, ensurePointAccount, ensureWalletsForUser, hydrateProgram, nextId } from '../db.mjs';
 
 function buildMenuTree(items) {
@@ -265,10 +265,19 @@ export function createPublicRouter(db, auth) {
         balance: acc.balance,
         total_earned: acc.total_earned,
         total_spent: acc.total_spent,
+        has_pin: Boolean(req.user.points_pin_hash),
         transactions: txs,
       },
       'Saldo poin berhasil dimuat'
     );
+  });
+
+  // POST /points/pin
+  router.post('/points/pin', auth.requireAuth, (req, res) => {
+    const pin = String(req.body?.pin || '');
+    if (!/^\d{6}$/.test(pin)) return fail(res, 'PIN Poin harus berupa 6 digit angka.', 422);
+    req.user.points_pin_hash = hashSecret(pin);
+    return ok(res, { has_pin: true }, 'PIN Poin berhasil disimpan');
   });
 
   // Helper to hydrate user missions with live progress & claim state
@@ -641,6 +650,64 @@ export function createPublicRouter(db, auth) {
     );
     if (!order) return fail(res, 'Pesanan tidak ditemukan', 404);
     return ok(res, order, 'Detail pesanan store berhasil dimuat');
+  });
+
+  // POST /store/orders/:id/cancel
+  router.post('/store/orders/:id/cancel', auth.requireAuth, (req, res) => {
+    const order = db.storeOrders.find(
+      (o) => o.id === Number(req.params.id) && (o.user_id === req.user.id || userIsSuperAdmin(req.user))
+    );
+    if (!order) return fail(res, 'Pesanan tidak ditemukan', 404);
+    if (order.status !== 'pending') {
+      return fail(res, 'Hanya pesanan berstatus Belum Bayar yang dapat dibatalkan.', 422);
+    }
+    const now = new Date().toISOString();
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim()
+        : 'Dibatalkan oleh pengguna';
+    order.status = 'cancelled';
+    order.cancel_reason = reason;
+    order.cancelled_at = now;
+    order.updated_at = now;
+    return ok(res, order, 'Pesanan Store berhasil dibatalkan');
+  });
+
+  // POST /store/orders/:id/confirm-received
+  router.post('/store/orders/:id/confirm-received', auth.requireAuth, (req, res) => {
+    const order = db.storeOrders.find(
+      (o) => o.id === Number(req.params.id) && (o.user_id === req.user.id || userIsSuperAdmin(req.user))
+    );
+    if (!order) return fail(res, 'Pesanan tidak ditemukan', 404);
+    if (order.status !== 'shipped') {
+      return fail(res, 'Hanya pesanan berstatus Dikirim yang dapat dikonfirmasi selesai.', 422);
+    }
+    const now = new Date().toISOString();
+    order.status = 'completed';
+    order.completed_at = now;
+    order.updated_at = now;
+    return ok(res, order, 'Pesanan dikonfirmasi telah diterima');
+  });
+
+  // POST /store/orders/:id/refund
+  router.post('/store/orders/:id/refund', auth.requireAuth, (req, res) => {
+    const order = db.storeOrders.find(
+      (o) => o.id === Number(req.params.id) && (o.user_id === req.user.id || userIsSuperAdmin(req.user))
+    );
+    if (!order) return fail(res, 'Pesanan tidak ditemukan', 404);
+    if (!['packed', 'confirmed', 'shipped', 'completed'].includes(order.status)) {
+      return fail(res, 'Pesanan dengan status saat ini tidak dapat diajukan pengembalian.', 422);
+    }
+    const now = new Date().toISOString();
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim()
+        : 'Pengajuan pengembalian oleh pengguna';
+    order.status = 'refunded';
+    order.refund_reason = reason;
+    order.refunded_at = now;
+    order.updated_at = now;
+    return ok(res, order, 'Pengajuan pengembalian pesanan Store berhasil dikirim');
   });
 
   return router;

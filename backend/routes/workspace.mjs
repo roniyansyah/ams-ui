@@ -5,6 +5,7 @@ import {
   ok,
   paginate,
   userIsAdmin,
+  userIsMentor,
   verifySecret,
 } from '../auth.mjs';
 import { ensurePointAccount, ensureWalletsForUser, nextId } from '../db.mjs';
@@ -18,7 +19,7 @@ function hydrateAccess(db, access) {
   const programTags = (program?.tag_ids || [])
     .map((tid) => db.tags.find((t) => t.id === tid))
     .filter(Boolean)
-    .map((t) => ({ code: t.code, name: t.name }));
+    .map((t) => ({ id: t.id, code: t.code, name: t.name, group: t.group || null }));
   const nextSession = db.sessions.find(
     (s) => s.program_id === access.program_id && s.status !== 'CANCELLED'
   ) || null;
@@ -48,6 +49,7 @@ function hydrateAccess(db, access) {
       id: program?.id || access.program_id,
       name: program?.name || 'Program',
       slug: program?.slug || 'program',
+      category_type: program?.category_type || null,
       short_description: program?.short_description || null,
       description: program?.description || null,
       thumbnail_url: program?.thumbnail_url || null,
@@ -104,6 +106,7 @@ function hydrateAccess(db, access) {
       handler_key: c.handler_key || null,
       icon: c.icon || null,
       sort_order: c.sort_order || 1,
+      configuration: c.configuration || null,
     })),
   };
 }
@@ -222,6 +225,78 @@ export function createWorkspaceRouter(db, auth) {
     });
 
     return ok(res, order, 'Order berhasil dibuat', 201);
+  });
+
+  router.post('/orders/:id/cancel', auth.requireAuth, (req, res) => {
+    const order = db.orders.find(
+      (o) => o.id === Number(req.params.id) && (o.user_id === req.user.id || userIsAdmin(req.user))
+    );
+    if (!order) return fail(res, 'Order tidak ditemukan', 404);
+    if (order.status !== 'pending') {
+      return fail(res, 'Hanya pesanan berstatus Menunggu Pembayaran yang dapat dibatalkan.', 422);
+    }
+    const now = new Date().toISOString();
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim()
+        : 'Dibatalkan oleh pengguna';
+    order.status = 'cancelled';
+    order.cancelled_at = now;
+    order.cancel_reason = reason;
+    order.meta = {
+      ...(order.meta || {}),
+      cancel_reason: reason,
+      cancelled_at: now,
+    };
+    order.updated_at = now;
+    return ok(res, order, 'Pesanan berhasil dibatalkan');
+  });
+
+  router.post('/orders/:id/refund', auth.requireAuth, (req, res) => {
+    const order = db.orders.find(
+      (o) => o.id === Number(req.params.id) && (o.user_id === req.user.id || userIsAdmin(req.user))
+    );
+    if (!order) return fail(res, 'Order tidak ditemukan', 404);
+    if (order.status !== 'paid') {
+      return fail(res, 'Hanya pesanan berstatus Lunas yang dapat diajukan pengembalian.', 422);
+    }
+    const now = new Date().toISOString();
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim()
+        : 'Pengajuan pengembalian dana oleh pengguna';
+    order.status = 'refunded';
+    order.refunded_at = now;
+    order.refund_reason = reason;
+    const refundAmount = Number(order.total || 0);
+    if (!order.refund_wallet_tx_id && refundAmount > 0) {
+      const { studentWallet } = ensureWalletsForUser(db, order.user_id);
+      studentWallet.balance += refundAmount;
+      studentWallet.updated_at = now;
+      const txId = nextId(db.walletTransactions);
+      db.walletTransactions.unshift({
+        id: txId,
+        wallet_id: studentWallet.id,
+        user_id: order.user_id,
+        type: 'credit',
+        reference_type: 'refund_program',
+        reference_id: order.id,
+        amount: refundAmount,
+        balance_after: studentWallet.balance,
+        description: `Pengembalian dana (Refund) pesanan ${order.payment_reference}`,
+        created_at: now,
+      });
+      order.refund_wallet_tx_id = txId;
+    }
+    order.meta = {
+      ...(order.meta || {}),
+      refund_reason: reason,
+      refund_status: 'Dana dikembalikan ke Saldo Wallet',
+      refund_wallet_tx_id: order.refund_wallet_tx_id || null,
+      refunded_at: now,
+    };
+    order.updated_at = now;
+    return ok(res, order, 'Pengembalian dana berhasil diproses ke Saldo Wallet');
   });
 
   // ---- Access / Enrollments ----
@@ -492,17 +567,90 @@ export function createWorkspaceRouter(db, auth) {
     return { ok: true };
   }
 
+  function isUserMentorAccount(user) {
+    return userIsMentor(user) || db.mentors.some((m) => m.user_id === user?.id);
+  }
+
+  function resolveWalletTxCategory(referenceType) {
+    const ref = String(referenceType || '').toLowerCase();
+    if (ref.includes('withdraw')) return 'withdrawal';
+    if (ref.includes('refund')) return 'refund';
+    if (ref.includes('honor')) return 'honor';
+    if (ref.includes('order_payment') || ref.includes('payment')) return 'payment';
+    return 'other';
+  }
+
+  function getWithdrawalStatusLabel(status) {
+    switch (status) {
+      case 'completed':
+        return 'Selesai';
+      case 'rejected':
+        return 'Ditolak';
+      default:
+        return 'Diproses';
+    }
+  }
+
+  function enrichWalletTransaction(tx) {
+    const wallet = db.wallets.find((w) => w.id === tx.wallet_id);
+    const category = resolveWalletTxCategory(tx.reference_type);
+    const wd = category === 'withdrawal'
+      ? db.withdrawals.find((w) => w.id === Number(tx.reference_id)) || null
+      : null;
+    const order = (category === 'payment' || category === 'refund')
+      ? db.orders.find((o) => o.id === Number(tx.reference_id)) || null
+      : null;
+
+    let status = 'completed';
+    let statusLabel = 'Selesai';
+    let referenceCode = `WLT-${String(tx.id).padStart(5, '0')}`;
+
+    if (category === 'withdrawal' && wd) {
+      status = wd.status === 'completed' ? 'completed' : wd.status === 'rejected' ? 'rejected' : 'pending';
+      statusLabel = getWithdrawalStatusLabel(status);
+      referenceCode = wd.transfer_reference || `WD-${String(wd.id).padStart(5, '0')}`;
+    } else if (category === 'refund') {
+      status = 'completed';
+      statusLabel = 'Selesai';
+      referenceCode = order?.payment_reference
+        ? `RFD-${order.payment_reference}`
+        : `RFD-${String(tx.reference_id || tx.id).padStart(4, '0')}`;
+    } else if (order?.payment_reference) {
+      referenceCode = order.payment_reference;
+    } else if (category === 'honor') {
+      referenceCode = `HNR-${String(tx.reference_id || tx.id).padStart(4, '0')}`;
+    }
+
+    return {
+      ...tx,
+      wallet_type: wallet?.type || 'student',
+      category,
+      status,
+      status_label: statusLabel,
+      reference_code: referenceCode,
+      has_proof: category === 'withdrawal' || category === 'refund' || Boolean(wd?.proof_url),
+    };
+  }
+
   router.get('/wallet/me', auth.requireAuth, (req, res) => {
     const { studentWallet, mentorWallet } = ensureWalletsForUser(db, req.user.id);
     const txs = db.walletTransactions
       .filter((t) => t.user_id === req.user.id)
       .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
-      .slice(0, 20);
+      .slice(0, 200)
+      .map((tx) => enrichWalletTransaction(tx));
+
+    const totalBalance = Number(studentWallet.balance || 0) + Number(mentorWallet.balance || 0);
+    const totalPending = Number(studentWallet.pending_balance || 0) + Number(mentorWallet.pending_balance || 0);
+
     return ok(
       res,
       {
         has_pin: Boolean(req.user.pin_hash),
         is_pin_locked: Boolean(req.user.pin_locked_until && new Date(req.user.pin_locked_until).getTime() > Date.now()),
+        is_mentor: isUserMentorAccount(req.user),
+        total_balance: String(totalBalance),
+        total_pending_balance: String(totalPending),
         student_wallet: {
           id: studentWallet.id,
           balance: String(studentWallet.balance),
@@ -516,6 +664,187 @@ export function createWorkspaceRouter(db, auth) {
         recent_transactions: txs,
       },
       'Data dompet berhasil dimuat'
+    );
+  });
+
+  router.get('/wallet/transactions/:id', auth.requireAuth, (req, res) => {
+    const txId = Number(req.params.id);
+    const rawTx = db.walletTransactions.find(
+      (t) => t.id === txId && (t.user_id === req.user.id || userIsAdmin(req.user))
+    );
+    if (!rawTx) return fail(res, 'Detail mutasi saldo tidak ditemukan.', 404);
+
+    const tx = enrichWalletTransaction(rawTx);
+    const owner = db.users.find((u) => u.id === rawTx.user_id);
+
+    let withdrawal = null;
+    let refund = null;
+    let honor = null;
+    let order = null;
+    let timeline = [];
+
+    if (tx.category === 'withdrawal') {
+      const wd = db.withdrawals.find((w) => w.id === Number(rawTx.reference_id)) || null;
+      if (wd) {
+        const approver = wd.approved_by ? db.users.find((u) => u.id === wd.approved_by) : null;
+        withdrawal = {
+          ...wd,
+          approved_by_name: approver?.name || (wd.status === 'completed' ? 'Tim Keuangan Arkanin' : null),
+        };
+        const isDone = wd.status === 'completed';
+        const isRejected = wd.status === 'rejected';
+        timeline = [
+          {
+            step: 1,
+            title: 'Pengajuan Dikirim',
+            description: `Permintaan tarik honor ke ${wd.bank_name} (${wd.bank_account_number}) a.n. ${wd.bank_account_name}.`,
+            timestamp: wd.created_at,
+            state: 'done',
+          },
+          {
+            step: 2,
+            title: isRejected ? 'Penarikan Ditolak' : isDone ? 'Transfer Selesai' : 'Diproses Admin Keuangan',
+            description: isRejected
+              ? 'Dana telah dikembalikan penuh ke Saldo Wallet Anda.'
+              : isDone
+              ? `Transfer berhasil dengan nomor referensi ${wd.transfer_reference || tx.reference_code}.`
+              : 'Menunggu verifikasi dan transfer ke rekening tujuan oleh tim keuangan.',
+            timestamp: wd.status === 'pending' ? null : wd.updated_at,
+            state: isRejected ? 'rejected' : isDone ? 'done' : 'current',
+          },
+        ];
+      }
+    } else if (tx.category === 'refund') {
+      const linkedOrder = db.orders.find((o) => o.id === Number(rawTx.reference_id)) || null;
+      refund = {
+        order_id: linkedOrder?.id || null,
+        payment_reference: linkedOrder?.payment_reference || tx.reference_code,
+        program_names: linkedOrder?.items?.map((i) => i.program_name) || [],
+        refund_reason: linkedOrder?.refund_reason || linkedOrder?.meta?.refund_reason || rawTx.description,
+        refunded_at: linkedOrder?.refunded_at || rawTx.created_at,
+        destination: 'Saldo Wallet Terpadu',
+        status: 'completed',
+        status_label: 'Selesai',
+      };
+      timeline = [
+        {
+          step: 1,
+          title: 'Pengajuan Refund Diterima',
+          description: refund.refund_reason,
+          timestamp: refund.refunded_at,
+          state: 'done',
+        },
+        {
+          step: 2,
+          title: 'Dana Masuk ke Saldo Wallet',
+          description: `Sebesar Rp${Number(rawTx.amount).toLocaleString('id-ID')} telah dikreditkan otomatis ke Saldo Wallet Anda.`,
+          timestamp: rawTx.created_at,
+          state: 'done',
+        },
+      ];
+    } else if (tx.category === 'honor') {
+      const log = db.mentorSessionLogs.find((l) => l.id === Number(rawTx.reference_id)) || null;
+      if (log) {
+        honor = {
+          id: log.id,
+          topic: log.topic,
+          duration_minutes: log.duration_minutes,
+          hourly_rate: log.hourly_rate,
+          honor_amount: log.honor_amount,
+          notes: log.notes || null,
+          created_at: log.created_at,
+        };
+      }
+      timeline = [
+        {
+          step: 1,
+          title: 'Sesi Mengajar Selesai',
+          description: log?.topic || rawTx.description,
+          timestamp: log?.created_at || rawTx.created_at,
+          state: 'done',
+        },
+        {
+          step: 2,
+          title: 'Honor Masuk Saldo Wallet',
+          description: 'Honor telah tersedia dan dapat ditarik ke rekening mentor.',
+          timestamp: rawTx.created_at,
+          state: 'done',
+        },
+      ];
+    } else if (tx.category === 'payment') {
+      const linkedOrder = db.orders.find((o) => o.id === Number(rawTx.reference_id)) || null;
+      if (linkedOrder) {
+        order = {
+          id: linkedOrder.id,
+          payment_reference: linkedOrder.payment_reference,
+          status: linkedOrder.status,
+          total: linkedOrder.total,
+          items: linkedOrder.items || [],
+        };
+      }
+      timeline = [
+        {
+          step: 1,
+          title: 'Pembayaran Terverifikasi',
+          description: rawTx.description,
+          timestamp: rawTx.created_at,
+          state: 'done',
+        },
+      ];
+    } else {
+      timeline = [
+        {
+          step: 1,
+          title: 'Transaksi Tercatat',
+          description: rawTx.description,
+          timestamp: rawTx.created_at,
+          state: 'done',
+        },
+      ];
+    }
+
+    const proof = {
+      receipt_number: tx.reference_code,
+      issued_at: withdrawal?.updated_at || rawTx.created_at,
+      proof_url: withdrawal?.proof_url || null,
+      sender:
+        tx.category === 'withdrawal'
+          ? 'Arkanin Finance (Saldo Wallet Mentor)'
+          : tx.category === 'refund'
+          ? 'Arkanin Finance (Pengembalian Dana Program)'
+          : tx.category === 'honor'
+          ? 'Arkanin Learning (Honor Mengajar)'
+          : owner?.name || req.user.name,
+      recipient:
+        tx.category === 'withdrawal' && withdrawal
+          ? `${withdrawal.bank_name} · ${withdrawal.bank_account_number} a.n. ${withdrawal.bank_account_name}`
+          : `${owner?.name || req.user.name} (Saldo Wallet Terpadu)`,
+      method:
+        tx.category === 'withdrawal' && withdrawal
+          ? `Transfer Bank (${withdrawal.bank_name})`
+          : tx.category === 'refund'
+          ? 'Kredit Langsung ke Saldo Wallet'
+          : tx.category === 'honor'
+          ? 'Kredit Honor ke Saldo Wallet'
+          : 'Saldo Wallet Terpadu',
+      amount: Number(rawTx.amount),
+      balance_after: Number(rawTx.balance_after),
+      status: tx.status,
+      status_label: tx.status_label,
+    };
+
+    return ok(
+      res,
+      {
+        transaction: tx,
+        withdrawal,
+        refund,
+        honor,
+        order,
+        timeline,
+        proof,
+      },
+      'Detail mutasi saldo berhasil dimuat'
     );
   });
 
@@ -536,11 +865,21 @@ export function createWorkspaceRouter(db, auth) {
     const check = checkAndVerifyPin(req.user, pin);
     if (!check.ok) return fail(res, check.message, check.status);
 
-    const { studentWallet } = ensureWalletsForUser(db, req.user.id);
+    const { studentWallet, mentorWallet } = ensureWalletsForUser(db, req.user.id);
     const amount = Number(order.total);
-    if (studentWallet.balance < amount) return fail(res, 'Saldo dompet siswa tidak mencukupi.', 422);
+    const totalAvailable = Number(studentWallet.balance || 0) + Number(mentorWallet.balance || 0);
+    if (totalAvailable < amount) return fail(res, 'Saldo dompet tidak mencukupi.', 422);
 
-    studentWallet.balance -= amount;
+    let usedWallet = studentWallet;
+    if (studentWallet.balance >= amount) {
+      studentWallet.balance -= amount;
+      usedWallet = studentWallet;
+    } else {
+      const remaining = amount - studentWallet.balance;
+      studentWallet.balance = 0;
+      mentorWallet.balance -= remaining;
+      usedWallet = mentorWallet;
+    }
     order.status = 'paid';
     order.payment_provider = 'wallet';
     order.paid_at = new Date().toISOString();
@@ -548,13 +887,13 @@ export function createWorkspaceRouter(db, auth) {
 
     db.walletTransactions.unshift({
       id: nextId(db.walletTransactions),
-      wallet_id: studentWallet.id,
+      wallet_id: usedWallet.id,
       user_id: req.user.id,
       type: 'debit',
       reference_type: 'order_payment',
       reference_id: order.id,
       amount,
-      balance_after: studentWallet.balance,
+      balance_after: Number(studentWallet.balance || 0) + Number(mentorWallet.balance || 0),
       description: `Pembayaran pesanan ${order.payment_reference}`,
       created_at: new Date().toISOString(),
     });
@@ -586,6 +925,9 @@ export function createWorkspaceRouter(db, auth) {
   });
 
   router.post('/wallet/withdraw', auth.requireAuth, (req, res) => {
+    if (!isUserMentorAccount(req.user)) {
+      return fail(res, 'Fitur tarik honor ke rekening hanya aktif untuk akun Mentor.', 403);
+    }
     const { amount, bank_name, bank_account_number, bank_account_name, pin, notes } = req.body || {};
     const numAmount = Number(amount);
     if (!numAmount || numAmount < 10000) return fail(res, 'Nominal minimal penarikan Rp 10.000.', 422);
@@ -622,7 +964,7 @@ export function createWorkspaceRouter(db, auth) {
     };
     db.withdrawals.unshift(wd);
 
-    db.walletTransactions.unshift({
+    const tx = {
       id: nextId(db.walletTransactions),
       wallet_id: targetWallet.id,
       user_id: req.user.id,
@@ -631,10 +973,11 @@ export function createWorkspaceRouter(db, auth) {
       reference_id: wd.id,
       amount: numAmount,
       balance_after: targetWallet.balance,
-      description: `Pengajuan penarikan dana ke ${bank_name} ${bank_account_number}`,
+      description: `Penarikan honor ke rekening ${bank_name} ${bank_account_number}`,
       created_at: now,
-    });
-    return ok(res, wd, 'Pengajuan penarikan dana berhasil dikirim', 201);
+    };
+    db.walletTransactions.unshift(tx);
+    return ok(res, { ...wd, wallet_transaction_id: tx.id }, 'Pengajuan penarikan honor berhasil dikirim', 201);
   });
 
   // ---- Mentor Portal (A-Teams) ----

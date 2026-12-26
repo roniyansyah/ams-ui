@@ -4,13 +4,14 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { 
   Package, ShoppingBag, Truck, CheckCircle2, Clock, 
-  XCircle, ArrowLeft, Coins, ExternalLink, RefreshCw 
+  XCircle, ArrowLeft, ArrowRight, Coins, RefreshCw, PackageCheck, RotateCcw 
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { PageLoader } from '@/components/ui/loaders';
 import { apiClient } from '@/lib/api';
+import { getStoreStatusMeta, normalizeStoreStatus } from '@/lib/orderStatus';
 import { useAuthStore } from '@/store/useAuthStore';
 
 interface StoreOrderItem {
@@ -24,7 +25,7 @@ interface StoreOrderItem {
 interface StoreOrder {
   id: number;
   order_number: string;
-  status: 'pending' | 'confirmed' | 'shipped' | 'completed' | 'cancelled';
+  status: string;
   total_points: number;
   total_cash: string | number;
   payment_method: string;
@@ -54,41 +55,31 @@ function formatDate(iso: string): string {
   });
 }
 
-function statusBadge(status: string) {
-  switch (status) {
-    case 'pending':
-      return (
-        <Badge variant="outline" className="border-amber-500/30 bg-amber-500/10 text-amber-500">
-          <Clock className="mr-1 size-3" /> Menunggu Konfirmasi
-        </Badge>
-      );
-    case 'confirmed':
-      return (
-        <Badge variant="outline" className="border-blue-500/30 bg-blue-500/10 text-blue-500">
-          <CheckCircle2 className="mr-1 size-3" /> Dikonfirmasi
-        </Badge>
-      );
-    case 'shipped':
-      return (
-        <Badge variant="outline" className="border-indigo-500/30 bg-indigo-500/10 text-indigo-500 font-bold">
-          <Truck className="mr-1 size-3" /> Dalam Pengiriman
-        </Badge>
-      );
-    case 'completed':
-      return (
-        <Badge variant="outline" className="border-emerald-500/30 bg-emerald-500/10 text-emerald-500">
-          <CheckCircle2 className="mr-1 size-3" /> Selesai
-        </Badge>
-      );
-    case 'cancelled':
-      return (
-        <Badge variant="destructive">
-          <XCircle className="mr-1 size-3" /> Dibatalkan
-        </Badge>
-      );
-    default:
-      return <Badge variant="secondary">{status}</Badge>;
-  }
+function statusBadge(rawStatus: string) {
+  const status = normalizeStoreStatus(rawStatus);
+  const meta = getStoreStatusMeta(rawStatus);
+  const icon = (() => {
+    switch (status) {
+      case 'pending':
+        return <Clock className="mr-1 size-3" />;
+      case 'packed':
+        return <PackageCheck className="mr-1 size-3" />;
+      case 'shipped':
+        return <Truck className="mr-1 size-3" />;
+      case 'completed':
+        return <CheckCircle2 className="mr-1 size-3" />;
+      case 'refunded':
+        return <RotateCcw className="mr-1 size-3" />;
+      case 'cancelled':
+        return <XCircle className="mr-1 size-3" />;
+    }
+  })();
+
+  return (
+    <Badge variant="outline" className={`whitespace-nowrap ${meta.badgeClass}`}>
+      {icon} {meta.label}
+    </Badge>
+  );
 }
 
 export default function StoreOrdersPage() {
@@ -129,11 +120,16 @@ export default function StoreOrdersPage() {
       {/* Header Bar */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <Button asChild variant="ghost" size="sm" className="-ml-3 mb-2 text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white">
-            <Link href="/store">
-              <ArrowLeft className="mr-2 size-4" /> Kembali ke Store
-            </Link>
-          </Button>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <Button asChild variant="ghost" size="sm" className="-ml-3 text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white">
+              <Link href="/orders">
+                <ArrowLeft className="mr-2 size-4" /> Riwayat Order
+              </Link>
+            </Button>
+            <Button asChild variant="ghost" size="sm" className="text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white">
+              <Link href="/store">Store</Link>
+            </Button>
+          </div>
           <h1 className="text-2xl font-black tracking-tight text-zinc-900 dark:text-white sm:text-3xl">
             Riwayat Pesanan Store
           </h1>
@@ -255,6 +251,14 @@ export default function StoreOrdersPage() {
                       Catatan: {order.notes}
                     </p>
                   )}
+                </div>
+
+                <div className="flex justify-end">
+                  <Button asChild variant="outline" size="sm" className="rounded-xl">
+                    <Link href={`/store/orders/${order.id}`}>
+                      Detail &amp; Kelola Status <ArrowRight className="ml-1.5 size-3.5" />
+                    </Link>
+                  </Button>
                 </div>
               </CardContent>
             </Card>

@@ -72,9 +72,9 @@ export default function SettingsPage() {
           asChild
           className="rounded-xl text-xs justify-start h-10 border-border/60"
         >
-          <Link href="/points" className="flex items-center gap-2">
+          <Link href="/saldo-dan-points" className="flex items-center gap-2">
             <Coins className="size-3.5 text-amber-500" />
-            <span>Poin Reward</span>
+            <span>Saldo &amp; Poin</span>
           </Link>
         </Button>
 

@@ -89,8 +89,11 @@ const TopBar = () => {
     can_claim: boolean;
   } | null>(null);
   const [mobileStatsOpen, setMobileStatsOpen] = useState(false);
+  const [notchCenterX, setNotchCenterX] = useState<number | null>(null);
   const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const mobilePanelRef = useRef<HTMLDivElement | null>(null);
+  const logoRef = useRef<HTMLAnchorElement | null>(null);
+  const notchTrackRef = useRef<HTMLDivElement | null>(null);
 
   const cartItems = useCartStore((s) => s.items);
   const storeCartItems = useCartStore((s) => s.storeItems);
@@ -204,7 +207,7 @@ const TopBar = () => {
 
   useMotionValueEvent(scrollY, 'change', (latest) => {
     const previous = scrollY.getPrevious() || 0;
-    if (latest > previous && latest > 150) {
+    if (latest > previous && latest > 150 && !mobileStatsOpen) {
       setHidden(true);
     } else {
       setHidden(false);
@@ -238,7 +241,7 @@ const TopBar = () => {
   // Derive desktop main nav items (posisi: Beranda, Workspace, Programs, Store)
   const navLinks = useMemo(() => {
     const topLevel = topbarMenus
-      .filter((m) => !m.parent_id && m.url !== '/notifications' && m.url !== '/points')
+      .filter((m) => !m.parent_id && m.url !== '/notifications' && m.url !== '/points' && m.url !== '/saldo-dan-points')
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 
     const baseList =
@@ -314,11 +317,42 @@ const TopBar = () => {
     };
   }, [isAuthenticated, user]);
 
+  // Keep the mobile hanging notch centered directly beneath the logo
+  useEffect(() => {
+    if (!isAuthenticated || !mounted) {
+      setNotchCenterX(null);
+      return;
+    }
+    const updateNotchPosition = () => {
+      const logoEl = logoRef.current;
+      const trackEl = notchTrackRef.current;
+      if (!logoEl || !trackEl) return;
+      const logoRect = logoEl.getBoundingClientRect();
+      const trackRect = trackEl.getBoundingClientRect();
+      if (logoRect.width === 0 || trackRect.width === 0) return;
+      setNotchCenterX(logoRect.left - trackRect.left + logoRect.width / 2);
+    };
+    updateNotchPosition();
+    const logoEl = logoRef.current;
+    const trackEl = notchTrackRef.current;
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(updateNotchPosition)
+        : null;
+    if (observer && logoEl) observer.observe(logoEl);
+    if (observer && trackEl) observer.observe(trackEl);
+    window.addEventListener('resize', updateNotchPosition);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateNotchPosition);
+    };
+  }, [isAuthenticated, mounted, branding.badge, branding.subtitle]);
+
   return (
     <motion.header
       variants={{
         visible: { y: 0 },
-        hidden: { y: '-100%' },
+        hidden: { y: 'calc(-100% - 8px)' },
       }}
       animate={hidden ? 'hidden' : 'visible'}
       transition={{ duration: 0.3, ease: 'easeInOut' }}
@@ -329,42 +363,10 @@ const TopBar = () => {
       }`}
     >
       <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between px-3 sm:px-6 lg:px-8">
-        {/* Left: Mobile Collapsible Toggle (inline with logo) + Branding Logo */}
+        {/* Left: Branding Logo */}
         <div className="flex items-center gap-2 sm:gap-3 md:gap-6">
-          {isAuthenticated && (
-            <button
-              ref={mobileTriggerRef}
-              type="button"
-              onClick={() => setMobileStatsOpen((prev) => !prev)}
-              aria-expanded={mobileStatsOpen}
-              aria-label={
-                mobileStatsOpen
-                  ? 'Tutup ringkasan saldo, poin, misi, EXP dan rank'
-                  : 'Buka ringkasan saldo, poin, misi, EXP dan rank'
-              }
-              className={cn(
-                'relative flex size-9 shrink-0 items-center justify-center rounded-xl border transition-colors md:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                mobileStatsOpen
-                  ? 'border-primary/40 bg-primary text-primary-foreground'
-                  : 'border-border bg-muted/60 text-foreground hover:bg-muted'
-              )}
-            >
-              <ChevronDown
-                className={cn(
-                  'size-4 transition-transform duration-200',
-                  mobileStatsOpen && 'rotate-180'
-                )}
-              />
-              {!mobileStatsOpen && activeMission?.can_claim && (
-                <span className="absolute -right-0.5 -top-0.5 flex size-2.5" aria-label="Ada misi siap diklaim">
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                  <span className="relative inline-flex size-2.5 rounded-full border-2 border-background bg-emerald-500" />
-                </span>
-              )}
-            </button>
-          )}
-
           <Link
+            ref={logoRef}
             href="/"
             title="Arkanin Education Platform"
             className="flex items-center gap-2 sm:gap-2.5 font-bold text-lg sm:text-xl tracking-tight group"
@@ -444,13 +446,13 @@ const TopBar = () => {
           {/* Live Saldo, Point, Rank, EXP & Active Mission (Desktop) */}
           {isAuthenticated && (
             <div className="hidden md:flex items-center gap-1.5 shrink-0">
-              {/* Direct link to /points */}
+              {/* Direct link to /saldo-dan-points */}
               <Link
-                href="/points"
-                title="Lihat Pusat Poin & Reward"
+                href="/saldo-dan-points"
+                title="Lihat Saldo & Poin"
                 className={cn(
                   'inline-flex items-center gap-2 h-9 px-2.5 lg:px-3 rounded-xl border text-xs font-semibold tabular-nums transition-colors whitespace-nowrap shrink-0',
-                  pathname?.startsWith('/points')
+                  pathname?.startsWith('/saldo-dan-points')
                     ? 'border-amber-500/60 bg-amber-500/10 text-foreground'
                     : 'border-border bg-muted/60 text-foreground hover:border-foreground/30 hover:bg-muted'
                 )}
@@ -547,9 +549,9 @@ const TopBar = () => {
                     </div>
                   </Link>
 
-                  {/* 2. Saldo & Point 2-Col Card -> /points */}
+                  {/* 2. Saldo & Point 2-Col Card -> /saldo-dan-points */}
                   <Link
-                    href="/points"
+                    href="/saldo-dan-points"
                     className="grid grid-cols-2 divide-x divide-border rounded-xl border border-border bg-background/80 p-2.5 transition-colors hover:bg-muted"
                   >
                     <div className="pr-2.5">
@@ -850,9 +852,9 @@ const TopBar = () => {
         </div>
       </div>
 
-      {/* Collapsible Mobile Quick-Info Panel (triggered from top-left button inline with logo) */}
+      {/* Collapsible Mobile Quick-Info Panel + Hanging Notch directly beneath logo */}
       {isAuthenticated && (
-        <div ref={mobilePanelRef} className="md:hidden">
+        <div ref={mobilePanelRef} className="relative md:hidden">
           <AnimatePresence initial={false}>
             {mobileStatsOpen && (
               <motion.div
@@ -860,17 +862,17 @@ const TopBar = () => {
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: 'auto' }}
                 exit={{ opacity: 0, height: 0 }}
-                transition={{ duration: 0.2, ease: 'easeInOut' }}
-                className="overflow-hidden border-t border-border/60 bg-background shadow-lg"
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden border-t border-border/60 bg-background shadow-[0_8px_20px_-10px_rgba(0,0,0,0.16)]"
               >
-                <div className="mx-auto max-w-7xl space-y-2 px-3 pb-3 pt-2.5">
-                  {/* 1. Saldo & Point -> /points */}
+                <div className="mx-auto max-w-7xl space-y-2 px-3 pb-3 pt-2.5 sm:px-6">
+                  {/* 1. Saldo & Point -> /saldo-dan-points */}
                   <Link
-                    href="/points"
+                    href="/saldo-dan-points"
                     onClick={() => setMobileStatsOpen(false)}
                     className={cn(
                       'flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold tabular-nums transition-colors',
-                      pathname?.startsWith('/points')
+                      pathname?.startsWith('/saldo-dan-points')
                         ? 'border-amber-500/50 bg-amber-500/10 text-foreground'
                         : 'border-border bg-card hover:bg-muted'
                     )}
@@ -956,6 +958,45 @@ const TopBar = () => {
               </motion.div>
             )}
           </AnimatePresence>
+
+          {/* Minimal flush pull-handle line — blended right into the bottom edge beneath the logo, pulls straight down with the panel */}
+          <div
+            ref={notchTrackRef}
+            className="pointer-events-none relative mx-auto h-0 w-full max-w-7xl px-3 sm:px-6"
+          >
+            <button
+              ref={mobileTriggerRef}
+              type="button"
+              onClick={() => setMobileStatsOpen((prev) => !prev)}
+              aria-expanded={mobileStatsOpen}
+              aria-label={
+                mobileStatsOpen
+                  ? 'Tutup ringkasan saldo, poin, misi, EXP dan rank'
+                  : 'Buka ringkasan saldo, poin, misi, EXP dan rank'
+              }
+              style={
+                notchCenterX !== null
+                  ? { left: `${notchCenterX}px`, transform: 'translateX(-50%)' }
+                  : undefined
+              }
+              className="group pointer-events-auto absolute left-3 top-[-12px] z-10 flex h-6 w-20 cursor-pointer items-center justify-center gap-1.5 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0 sm:left-6"
+            >
+              <span
+                className={cn(
+                  'h-[5px] rounded-full transition-all duration-200',
+                  mobileStatsOpen
+                    ? 'w-11 bg-primary'
+                    : 'w-9 bg-foreground/30 group-hover:w-11 group-hover:bg-foreground/60 group-active:bg-primary'
+                )}
+              />
+              {!mobileStatsOpen && activeMission?.can_claim && (
+                <span className="relative flex size-1.5 shrink-0" aria-label="Ada misi siap diklaim">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex size-1.5 rounded-full bg-emerald-500" />
+                </span>
+              )}
+            </button>
+          </div>
         </div>
       )}
 

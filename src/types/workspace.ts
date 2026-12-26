@@ -1,8 +1,8 @@
 export type AccessStatus = 'WAITING' | 'ACTIVE' | 'COMPLETED' | 'EXPIRED' | 'SUSPENDED' | 'REVOKED';
 
-export interface WorkspaceTag { code: string; name: string }
+export interface WorkspaceTag { id?: number; code: string; name: string; group?: string | null }
 export interface WorkspaceProgram {
-  id: number; name: string; slug: string; short_description?: string | null;
+  id: number; name: string; slug: string; category_type?: string | null; short_description?: string | null;
   description?: string | null; thumbnail_url?: string | null; cover_url?: string | null;
   tags: WorkspaceTag[];
 }
@@ -29,6 +29,7 @@ export type WorkspaceHandlerTemplate = 'INFORMATION' | 'EXTERNAL_LINK' | 'FILE_D
 export interface WorkspaceComponent {
   id: number; code: string; name: string; label?: string | null;
   handler_template: WorkspaceHandlerTemplate; handler_key?: string | null; icon?: string | null; sort_order: number;
+  configuration?: Record<string, unknown> | null;
 }
 export interface WorkspaceMediaAsset {
   id: number;

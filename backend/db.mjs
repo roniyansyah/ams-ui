@@ -1255,9 +1255,11 @@ function createSeedDatabase() {
   ];
 
   const walletTransactions = [
-    { id: 1, wallet_id: 1, user_id: 8, type: 'credit', reference_type: 'refund_rollback', reference_id: 101, amount: 500000, balance_after: 500000, description: 'Pengembalian dana pembatalan kelas tambahan', created_at: daysFromNow(-8) },
+    { id: 1, wallet_id: 1, user_id: 8, type: 'credit', reference_type: 'refund_rollback', reference_id: 101, amount: 500000, balance_after: 500000, description: 'Pengembalian dana (Refund) pembatalan kelas tambahan', created_at: daysFromNow(-8) },
     { id: 2, wallet_id: 4, user_id: 6, type: 'credit', reference_type: 'honor_session', reference_id: 1, amount: 175000, balance_after: 1750000, description: 'Honor mengajar Klinik Penalaran Matematika', created_at: daysFromNow(-2) },
     { id: 3, wallet_id: 6, user_id: 7, type: 'credit', reference_type: 'honor_session', reference_id: 2, amount: 125000, balance_after: 875000, description: 'Honor mengajar Literasi Bahasa Indonesia', created_at: daysFromNow(-3) },
+    { id: 4, wallet_id: 4, user_id: 6, type: 'debit', reference_type: 'withdrawal', reference_id: 1, amount: 500000, balance_after: 1575000, description: 'Penarikan honor ke rekening BCA 8730192831', created_at: daysFromNow(-4) },
+    { id: 5, wallet_id: 6, user_id: 7, type: 'debit', reference_type: 'withdrawal', reference_id: 2, amount: 350000, balance_after: 750000, description: 'Penarikan honor ke rekening Mandiri 130001928371', created_at: daysFromNow(-7) },
   ];
 
   const withdrawals = [
@@ -2148,7 +2150,7 @@ function createSeedDatabase() {
     { id: 100, seed_key: 'users.home', name: 'Beranda', icon: 'Home', url: '/', layout: 'users', section: 'topbar', parent_id: null, order: 1, permission: null },
     { id: 101, seed_key: 'users.programs', name: 'Program', icon: 'BookOpen', url: '/programs', layout: 'users', section: 'topbar', parent_id: null, order: 2, permission: null },
     { id: 102, seed_key: 'users.store', name: 'Store', icon: 'ShoppingBag', url: '/store', layout: 'users', section: 'topbar', parent_id: null, order: 3, permission: null },
-    { id: 103, seed_key: 'users.points', name: 'Poin', icon: 'Coins', url: '/points', layout: 'users', section: 'topbar', parent_id: null, order: 4, permission: null },
+    { id: 103, seed_key: 'users.points', name: 'Saldo & Poin', icon: 'Coins', url: '/saldo-dan-points', layout: 'users', section: 'topbar', parent_id: null, order: 4, permission: null },
     { id: 104, seed_key: 'users.workspace', name: 'Workspace', icon: 'LayoutDashboard', url: '/workspace', layout: 'users', section: 'topbar', parent_id: null, order: 5, permission: null },
   ];
 
