@@ -57,3 +57,17 @@ Dokumentasi ini mencatat penyelarasan tampilan **Detail Program sebelum checkout
 | `src/app/programs/[id]/page.tsx` | Diubah | Mengganti daftar datar *Komponen tersedia* menjadi `ProgramLearningPathView` (`mode="preview"`) dengan gembok, daftar isi sticky samping, dan tombol **Lanjut ke Checkout** pada panel navigasi. |
 | `src/app/workspace/accesses/[accessId]/page.tsx` | Diubah | Menyatukan *Komponen Program* dan *Materi belajar* ke dalam `ProgramLearningPathView` (`mode="workspace"`) dengan aturan gembok dinamis, daftar isi sticky samping, dan konten interaktif inline. |
 | `roni-010-program-detail.md` | Baru | Dokumentasi lengkap penyatuan halaman Detail Program sebelum dan setelah checkout. |
+
+---
+
+## 3. Pembaruan Navigasi Komponen di Panel Kiri Bawah (Mobile & Tablet) & Catatan Admin
+
+- **Daftar Komponen Langsung di Dalam Panel Kiri Bawah**:
+  - Setiap **Learning Path** pada panel mengambang kiri bawah (`ProgramLearningPathView.tsx`) kini berupa **accordion yang dapat dibuka langsung di dalam panel** (Learning Path aktif otomatis terbuka saat panel dibuka).
+  - Tiap item komponen di dalam daftar menampilkan **ikon komponen**, **judul**, serta status gembok (**`Lock` / `LockOpen`**).
+  - Mengklik komponen di panel langsung **menutup panel**, **membuka *collapsible* Learning Path induknya di konten utama**, melakukan ***smooth scroll* tepat ke komponen tujuan** (`id="lp-comp-..."`), serta memberi **sorotan singkat (`ring`)** selama ±1,8 detik agar pengguna langsung melihat detail komponen yang dipilih.
+- **Catatan Penyelarasan Kartu `My Programs` (`/workspace`)**:
+  - Tampilan Grid **My Programs** di mobile kembali menjadi **1 kartu per baris** (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-3`) dengan tombol ikon **`TrendingUp`** (*Detail Program*) dan **Arsipkan / Pulihkan** tersusun di **pojok kiri atas cover**, sedangkan bagian bawah kartu disederhanakan hanya memuat **judul program, kategori, dan tag terkait** (dicatat lengkap pada `roni-009-workspace.md`).
+- **Tindak Lanjut (Versi Admin)**:
+  - Pengaturan rinci komponen Learning Path (*urutan, pengelompokan, syarat kunci, dan detail isi*) akan **didetailkan pada halaman Admin** di tahap berikutnya.
+

@@ -40,6 +40,7 @@ interface TrackerItem {
   due_date: string;
   paid_at?: string | null;
   status: 'pending' | 'paid' | 'overdue' | 'bypassed';
+  session_quota_unlock?: number;
   bypassed_by?: string | null;
   bypass_reason?: string | null;
 }
@@ -56,6 +57,8 @@ interface EnrollmentItem {
   access_status: string;
   starts_at?: string | null;
   ends_at?: string | null;
+  total_sessions?: number;
+  unlocked_sessions?: number;
   trackers: TrackerItem[];
 }
 
@@ -98,6 +101,40 @@ export default function EnrollmentsView() {
   const [isPayModalOpen, setIsPayModalOpen] = useState(false);
   const [payAmount, setPayAmount] = useState<number>(0);
   const [isSubmittingPay, setIsSubmittingPay] = useState(false);
+
+  // Installment Session Quota Override Modal
+  const [quotaModalItem, setQuotaModalItem] = useState<EnrollmentItem | null>(null);
+  const [quotaDraft, setQuotaDraft] = useState<Record<number, number>>({});
+  const [isSavingQuotas, setIsSavingQuotas] = useState(false);
+
+  const openQuotaModal = (en: EnrollmentItem) => {
+    const initial: Record<number, number> = {};
+    en.trackers.forEach((tr) => {
+      initial[tr.id] = Number(tr.session_quota_unlock ?? 0);
+    });
+    setQuotaDraft(initial);
+    setQuotaModalItem(en);
+  };
+
+  const handleSaveQuotas = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quotaModalItem) return;
+    setIsSavingQuotas(true);
+    try {
+      const payload = quotaModalItem.trackers.map((tr) => ({
+        tracker_id: tr.id,
+        session_quota_unlock: Math.max(0, Number(quotaDraft[tr.id] ?? 0)),
+      }));
+      await apiService.installments.updateQuotas(quotaModalItem.access_id, payload);
+      alertActions.success('Kuota sesi diperbarui', 'Alokasi kuota pertemuan per termin telah disimpan.');
+      setQuotaModalItem(null);
+      await fetchEnrollments();
+    } catch (err) {
+      alertActions.error('Gagal menyimpan kuota', getErrorMessage(err));
+    } finally {
+      setIsSavingQuotas(false);
+    }
+  };
 
   const fetchEnrollments = useCallback(async () => {
     setIsLoading(true);
@@ -442,9 +479,28 @@ export default function EnrollmentsView() {
                                     </Button>
                                   </div>
                                 )}
+                                {typeof tr.session_quota_unlock === 'number' && (
+                                  <Badge variant="outline" className="text-[10px] font-normal tabular-nums ml-1">
+                                    {tr.session_quota_unlock} sesi
+                                  </Badge>
+                                )}
                               </div>
                             </div>
                           ))}
+                          {en.trackers.length > 0 && (en.total_sessions ?? 0) > 0 && (
+                            <div className="flex items-center justify-between pt-1 text-[10px] text-muted-foreground">
+                              <span className="tabular-nums">
+                                Terbuka: <strong className="text-foreground">{en.unlocked_sessions ?? 0}</strong> / {en.total_sessions} sesi
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => openQuotaModal(en)}
+                                className="font-medium text-primary hover:underline"
+                              >
+                                Atur Kuota
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
                     </td>
@@ -716,6 +772,73 @@ export default function EnrollmentsView() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Installment Session Quota Override Dialog */}
+      <Dialog open={Boolean(quotaModalItem)} onOpenChange={(o) => !o && setQuotaModalItem(null)}>
+        <DialogContent className="max-w-md bg-card border-border">
+          <DialogHeader>
+            <DialogTitle className="text-base font-semibold">
+              Atur Kuota Pertemuan per Termin
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {quotaModalItem?.user_name} — {quotaModalItem?.program_title} (Total{' '}
+              {quotaModalItem?.total_sessions ?? 0} sesi). Contoh: Termin 1 = 5 sesi, Termin 2 = 7 sesi.
+            </DialogDescription>
+          </DialogHeader>
+
+          {quotaModalItem && (
+            <form onSubmit={handleSaveQuotas} className="space-y-3 pt-1">
+              {quotaModalItem.trackers.map((tr) => (
+                <div
+                  key={tr.id}
+                  className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-medium text-foreground">{tr.title}</p>
+                    <p className="text-[10px] text-muted-foreground uppercase">{tr.status}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Input
+                      type="number"
+                      min={0}
+                      max={quotaModalItem.total_sessions || 200}
+                      value={quotaDraft[tr.id] ?? 0}
+                      onChange={(e) =>
+                        setQuotaDraft((prev) => ({
+                          ...prev,
+                          [tr.id]: Math.max(0, Number(e.target.value) || 0),
+                        }))
+                      }
+                      className="h-8 w-20 text-right font-mono text-xs"
+                    />
+                    <span className="text-xs text-muted-foreground">sesi</span>
+                  </div>
+                </div>
+              ))}
+
+              <div className="flex items-center justify-between rounded-lg bg-muted/40 px-3 py-2 text-xs">
+                <span className="text-muted-foreground">Total Alokasi Termin</span>
+                <span className="font-bold tabular-nums">
+                  {quotaModalItem.trackers.reduce(
+                    (sum, tr) => sum + Number(quotaDraft[tr.id] ?? 0),
+                    0
+                  )}{' '}
+                  / {quotaModalItem.total_sessions ?? 0} sesi
+                </span>
+              </div>
+
+              <DialogFooter className="pt-2 flex-col-reverse sm:flex-row gap-2">
+                <Button type="button" variant="outline" onClick={() => setQuotaModalItem(null)}>
+                  Batal
+                </Button>
+                <Button type="submit" disabled={isSavingQuotas}>
+                  {isSavingQuotas ? 'Menyimpan...' : 'Simpan Kuota'}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
         </DialogContent>
       </Dialog>
     </div>

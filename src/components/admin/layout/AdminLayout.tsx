@@ -45,6 +45,7 @@ const MonitorCertificateValidationView = lazyView(() => import('../views/Monitor
 const MonitorSessionsView = lazyView(() => import('../views/MonitorSessions/view'));
 const EnrollmentsView = lazyView(() => import('../views/Enrollments/view'));
 const ScheduleAvailableTimeView = lazyView(() => import('../views/ScheduleAvailableTime/view'));
+const BookingApprovalsView = lazyView(() => import('../views/BookingApprovals/view'));
 const SchedulePhysicalRoomView = lazyView(() => import('../views/SchedulePhysicalRoom/view'));
 const ComponentSchedulesView = lazyView(() => import('../views/ComponentSchedules/view'));
 const ComponentLinksView = lazyView(() => import('../views/ComponentLinks/view'));
@@ -90,6 +91,7 @@ const ViewMap: Record<string, React.ComponentType<any>> = {
   'monitor-schedule-evaluations': MonitorScheduleEvaluationsView,
   'enrollments': EnrollmentsView,
   'schedule-available-time': ScheduleAvailableTimeView,
+  'booking-approvals': BookingApprovalsView,
   'schedule-physical-room': SchedulePhysicalRoomView,
   'component-schedules': ComponentSchedulesView,
   'component-links': ComponentLinksView,
@@ -135,6 +137,7 @@ const ViewPermissions: Record<string, string[]> = {
   'monitor-schedule-evaluations': ['schedule-evaluation.view', 'manage_learning_content', 'manage_global_settings'],
   'enrollments': ['enrollment.view', 'enrollment.manage', 'manage_students', 'manage_global_settings', 'view_finance_analytics'],
   'schedule-available-time': ['schedule-available-time.view', 'manage_learning_content', 'manage_global_settings'],
+  'booking-approvals': ['manage_learning_content', 'manage_students', 'manage_global_settings'],
   'schedule-physical-room': ['manage_global_settings', 'manage_learning_content'],
   'component-schedules': ['component-schedule.manage', 'component-definition.view', 'manage_learning_content', 'manage_global_settings'],
   'component-links': ['component-link.manage', 'component-definition.view', 'manage_learning_content', 'manage_global_settings'],

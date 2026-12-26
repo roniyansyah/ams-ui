@@ -422,6 +422,60 @@ export const apiClient = {
       const response = await api.post<ApiResponse<WorkspaceSessionUpdate>>(`/workspace/session-updates/${updateId}/acknowledge`);
       return response.data;
     },
+    schedules: async () => {
+      const response = await api.get<ApiResponse<any>>('/workspace/schedules');
+      return response.data;
+    },
+    getSchedulePreferences: async () => {
+      const response = await api.get<ApiResponse<{
+        hidden_program_ids: number[];
+        program_colors: Record<string, string>;
+        updated_at?: string;
+      }>>('/workspace/schedule-preferences');
+      return response.data;
+    },
+    saveSchedulePreferences: async (payload: {
+      hidden_program_ids?: number[];
+      program_colors?: Record<string, string>;
+    }) => {
+      const response = await api.put<ApiResponse<{
+        hidden_program_ids: number[];
+        program_colors: Record<string, string>;
+        updated_at?: string;
+      }>>('/workspace/schedule-preferences', payload);
+      return response.data;
+    },
+    getScheduleNote: async () => {
+      const response = await api.get<ApiResponse<any>>('/workspace/schedule-note');
+      return response.data;
+    },
+    updateScheduleNote: async (payload: {
+      action: 'save' | 'undo' | 'redo';
+      items?: Array<{ id: string; text: string; checked: boolean }>;
+    }) => {
+      const response = await api.put<ApiResponse<any>>('/workspace/schedule-note', payload);
+      return response.data;
+    },
+    scheduleQuotas: async () => {
+      const response = await api.get<ApiResponse<any>>('/workspace/schedule-quotas');
+      return response.data;
+    },
+    availableMentorSlots: async (params?: { search?: string; program_id?: number }) => {
+      const response = await api.get<ApiResponse<any>>('/workspace/available-mentor-slots', { params });
+      return response.data;
+    },
+    bookingRequests: async () => {
+      const response = await api.get<ApiResponse<any>>('/workspace/booking-requests');
+      return response.data;
+    },
+    createBookingRequest: async (payload: Record<string, unknown>) => {
+      const response = await api.post<ApiResponse<any>>('/workspace/booking-requests', payload);
+      return response.data;
+    },
+    cancelBookingRequest: async (id: number) => {
+      const response = await api.post<ApiResponse<any>>(`/workspace/booking-requests/${id}/cancel`);
+      return response.data;
+    },
   },
 
   access: {
@@ -515,6 +569,32 @@ export const apiClient = {
       hourly_rate?: number;
     }) => {
       const response = await api.post<ApiResponse<any>>(`/mentor/sessions/${sessionId}/complete-and-log`, payload);
+      return response.data;
+    },
+    availableTimes: {
+      list: async () => {
+        const response = await api.get<ApiResponse<any>>('/mentor/available-times');
+        return response.data;
+      },
+      create: async (payload: Record<string, unknown>) => {
+        const response = await api.post<ApiResponse<any>>('/mentor/available-times', payload);
+        return response.data;
+      },
+      update: async (id: number, payload: Record<string, unknown>) => {
+        const response = await api.patch<ApiResponse<any>>(`/mentor/available-times/${id}`, payload);
+        return response.data;
+      },
+      remove: async (id: number) => {
+        const response = await api.delete<ApiResponse<null>>(`/mentor/available-times/${id}`);
+        return response.data;
+      },
+    },
+    bookingRequests: async () => {
+      const response = await api.get<ApiResponse<any>>('/mentor/booking-requests');
+      return response.data;
+    },
+    respondBookingRequest: async (id: number, payload: { decision: 'approve' | 'reject'; mentor_note?: string }) => {
+      const response = await api.post<ApiResponse<any>>(`/mentor/booking-requests/${id}/respond`, payload);
       return response.data;
     },
   },
@@ -1438,7 +1518,7 @@ export const apiClient = {
     },
   },
 
-  // Missions, EXP & Rank
+  // Missions, EXP, Study Streak, Badges & Rank
   missions: {
     me: async () => {
       const response = await api.get<ApiResponse<{
@@ -1447,13 +1527,48 @@ export const apiClient = {
         next_rank: { id: number; key: string; title: string; min_exp: number; description: string } | null;
         rank_progress_pct: number;
         ranks: Array<{ id: number; key: string; title: string; min_exp: number; description: string }>;
+        streak: {
+          current_streak: number;
+          best_streak: number;
+          last_study_date: string | null;
+          total_study_days: number;
+          checked_in_today: boolean;
+        };
+        badges: Array<{
+          id: number;
+          badge_key: string;
+          title: string;
+          description: string;
+          category: 'cbt' | 'streak' | 'mentor' | 'special';
+          icon: string;
+          accent_color: string;
+          rarity: 'common' | 'rare' | 'epic' | 'legendary';
+          mission_id: number | null;
+          mission_title: string | null;
+          mission_can_claim: boolean;
+          progress: number;
+          target: number;
+          unlocked: boolean;
+          unlocked_at: string | null;
+        }>;
+        badges_unlocked_count: number;
+        badges_total_count: number;
         active_mission: {
           id: number;
           title: string;
           description: string;
-          category: 'daily' | 'weekly' | 'milestone';
+          category: 'daily' | 'weekly' | 'milestone' | 'special';
           exp_reward: number;
           point_reward: number;
+          badge_id?: number | null;
+          badge?: {
+            id: number;
+            badge_key: string;
+            title: string;
+            icon: string;
+            accent_color: string;
+            rarity: string;
+          } | null;
           target: number;
           progress: number;
           is_completed: boolean;
@@ -1466,9 +1581,18 @@ export const apiClient = {
           id: number;
           title: string;
           description: string;
-          category: 'daily' | 'weekly' | 'milestone';
+          category: 'daily' | 'weekly' | 'milestone' | 'special';
           exp_reward: number;
           point_reward: number;
+          badge_id?: number | null;
+          badge?: {
+            id: number;
+            badge_key: string;
+            title: string;
+            icon: string;
+            accent_color: string;
+            rarity: string;
+          } | null;
           target: number;
           progress: number;
           is_completed: boolean;
@@ -1482,6 +1606,32 @@ export const apiClient = {
       }>>('/missions/me');
       return response.data;
     },
+    checkInStreak: async () => {
+      const response = await api.post<ApiResponse<{
+        exp: number;
+        current_rank: { id: number; key: string; title: string; min_exp: number; description: string };
+        next_rank: { id: number; key: string; title: string; min_exp: number; description: string } | null;
+        rank_progress_pct: number;
+        ranks: Array<{ id: number; key: string; title: string; min_exp: number; description: string }>;
+        streak: {
+          current_streak: number;
+          best_streak: number;
+          last_study_date: string | null;
+          total_study_days: number;
+          checked_in_today: boolean;
+        };
+        badges: any[];
+        badges_unlocked_count: number;
+        badges_total_count: number;
+        missions: any[];
+        claimed_count: number;
+        claimable_count: number;
+        bonus_exp: number;
+        leveled_up: boolean;
+        previous_rank: { id: number; key: string; title: string; min_exp: number; description: string };
+      }>>('/missions/streak/check-in');
+      return response.data;
+    },
     claim: async (missionId: number) => {
       const response = await api.post<ApiResponse<{
         exp: number;
@@ -1489,13 +1639,154 @@ export const apiClient = {
         next_rank: { id: number; key: string; title: string; min_exp: number; description: string } | null;
         rank_progress_pct: number;
         ranks: Array<{ id: number; key: string; title: string; min_exp: number; description: string }>;
+        streak: {
+          current_streak: number;
+          best_streak: number;
+          last_study_date: string | null;
+          total_study_days: number;
+          checked_in_today: boolean;
+        };
+        badges: any[];
+        badges_unlocked_count: number;
+        badges_total_count: number;
         active_mission: any;
         missions: any[];
         claimed_count: number;
         claimable_count: number;
+        unlocked_badge?: { id: number; badge_key: string; title: string } | null;
         leveled_up: boolean;
         previous_rank: { id: number; key: string; title: string; min_exp: number; description: string };
       }>>(`/missions/${missionId}/claim`);
+      return response.data;
+    },
+  },
+
+  // Achievements (Stats, Student Leaderboard, Logs & Certificates)
+  achievements: {
+    summary: async () => {
+      const response = await api.get<ApiResponse<{
+        authenticated: boolean;
+        stats: {
+          exp: number;
+          current_rank: { id: number; key: string; title: string; min_exp: number; description: string };
+          next_rank: { id: number; key: string; title: string; min_exp: number; description: string } | null;
+          rank_progress_pct: number;
+          missions_completed: number;
+          missions_total: number;
+          badges_unlocked: number;
+          badges_total: number;
+          certificates_count: number;
+          certificates_total: number;
+          current_streak: number;
+          best_streak: number;
+          total_study_days: number;
+          points_earned: number;
+          points_balance: number;
+          leaderboard_rank_global: number | null;
+          leaderboard_rank_branch: number | null;
+          total_students_global: number;
+          total_students_branch: number;
+          branch_name: string;
+        } | null;
+        platform_totals: {
+          total_students: number;
+          total_missions: number;
+          total_badges: number;
+          total_issued_certificates: number;
+        };
+        ranks: Array<{ id: number; key: string; title: string; min_exp: number; description: string }>;
+        my_certificates: Array<{
+          id: number;
+          certificate_number: string;
+          program_name: string;
+          batch_name: string;
+          student_name: string;
+          approval_status: string;
+          status: string;
+          issued_at: string;
+          revoked_at: string | null;
+          notes?: string;
+        }>;
+        leaderboard: Array<{
+          position: number;
+          user_id: number;
+          name: string;
+          avatar_url: string | null;
+          branch_id: number | null;
+          branch_name: string;
+          exp: number;
+          points_earned: number;
+          points_balance: number;
+          rank_key: string;
+          rank_title: string;
+          missions_completed: number;
+          badges_count: number;
+          certificates_count: number;
+          best_streak: number;
+          current_streak: number;
+        }>;
+        logs: Array<{
+          id: number;
+          user_id: number;
+          user_name: string;
+          avatar_url: string | null;
+          branch_id: number | null;
+          branch_name: string;
+          rank_title: string;
+          rank_key: string;
+          event_type: 'mission_completed' | 'rank_up' | 'badge_unlocked' | 'certificate_issued' | 'streak_milestone';
+          title: string;
+          description: string;
+          exp_delta: number;
+          point_delta: number;
+          reference_type: string | null;
+          reference_id: number | null;
+          created_at: string;
+        }>;
+      }>>('/achievements/summary');
+      return response.data;
+    },
+    leaderboard: async (params?: { scope?: 'global' | 'branch'; limit?: number }) => {
+      const response = await api.get<ApiResponse<{
+        scope: 'global' | 'branch';
+        branch_id: number | null;
+        leaderboard: Array<{
+          position: number;
+          user_id: number;
+          name: string;
+          avatar_url: string | null;
+          branch_id: number | null;
+          branch_name: string;
+          exp: number;
+          points_earned: number;
+          points_balance: number;
+          rank_key: string;
+          rank_title: string;
+          missions_completed: number;
+          badges_count: number;
+          certificates_count: number;
+          best_streak: number;
+          current_streak: number;
+        }>;
+        logs: Array<{
+          id: number;
+          user_id: number;
+          user_name: string;
+          avatar_url: string | null;
+          branch_id: number | null;
+          branch_name: string;
+          rank_title: string;
+          rank_key: string;
+          event_type: 'mission_completed' | 'rank_up' | 'badge_unlocked' | 'certificate_issued' | 'streak_milestone';
+          title: string;
+          description: string;
+          exp_delta: number;
+          point_delta: number;
+          reference_type: string | null;
+          reference_id: number | null;
+          created_at: string;
+        }>;
+      }>>('/achievements/leaderboard', { params });
       return response.data;
     },
   },
@@ -1825,6 +2116,28 @@ export const apiClient = {
     },
     markPaid: async (trackerId: number, data?: { amount_paid?: number }) => {
       const response = await api.post<ApiResponse<any>>(`/admin/enrollments/installments/${trackerId}/mark-paid`, data);
+      return response.data;
+    },
+    updateQuotas: async (accessId: number, quotas: Array<{ tracker_id: number; session_quota_unlock: number }>) => {
+      const response = await api.patch<ApiResponse<any>>(`/admin/enrollments/${accessId}/installment-quotas`, { quotas });
+      return response.data;
+    },
+  },
+
+  // Booking Approvals (Mandatory Admin Gate)
+  bookingApprovals: {
+    list: async (params?: { status?: string; search?: string }) => {
+      const response = await api.get<ApiResponse<any>>('/admin/booking-requests', { params });
+      return response.data;
+    },
+    review: async (id: number, payload: {
+      decision: 'approve' | 'reject';
+      mentor_id?: number;
+      student_fee?: number;
+      mentor_fee?: number;
+      admin_note?: string;
+    }) => {
+      const response = await api.post<ApiResponse<any>>(`/admin/booking-requests/${id}/review`, payload);
       return response.data;
     },
   },

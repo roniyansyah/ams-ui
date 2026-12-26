@@ -13,7 +13,12 @@ import {
   slugify,
   userIsSuperAdmin,
 } from '../auth.mjs';
-import { ALL_PERMISSIONS, ensureWalletsForUser, hydrateProgram, nextId } from '../db.mjs';
+import {
+  computeAccessScheduleQuota,
+  hydrateBookingRequest,
+  releaseBookingEscrow,
+} from '../services/bookingService.mjs';
+import { ALL_PERMISSIONS, ensureWalletsForUser, hydrateProgram, nextId, recordAchievementLog } from '../db.mjs';
 
 export function createAdminRouter(db, auth, upload) {
   const router = express.Router();
@@ -1015,6 +1020,7 @@ export function createAdminRouter(db, auth, upload) {
     let list = db.programAccesses.map((a) => {
       const u = db.users.find((x) => x.id === a.user_id);
       const p = db.programs.find((x) => x.id === a.program_id);
+      const quota = computeAccessScheduleQuota(db, a);
       return {
         access_id: a.id,
         user_id: a.user_id,
@@ -1027,7 +1033,9 @@ export function createAdminRouter(db, auth, upload) {
         access_status: a.status,
         starts_at: a.starts_at,
         ends_at: a.ends_at,
-        trackers: db.installmentTrackers.filter((t) => t.program_access_id === a.id),
+        total_sessions: quota.total_sessions,
+        unlocked_sessions: quota.unlocked_sessions,
+        trackers: quota.trackers,
       };
     });
     if (req.query.status && req.query.status !== 'all') {
@@ -1053,6 +1061,91 @@ export function createAdminRouter(db, auth, upload) {
     tr.amount_paid = Number(req.body?.amount_paid ?? tr.amount);
     tr.paid_at = new Date().toISOString();
     return ok(res, tr, 'Cicilan ditandai lunas');
+  });
+
+  // Override unlocked session quota per installment term (e.g. 5 + 7 for 12 sessions)
+  router.patch('/admin/enrollments/:accessId/installment-quotas', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const accessId = Number(req.params.accessId);
+    const access = (db.programAccesses || []).find((a) => a.id === accessId);
+    if (!access) return fail(res, 'Enrollment tidak ditemukan', 404);
+    const updates = Array.isArray(req.body?.quotas) ? req.body.quotas : [];
+    for (const row of updates) {
+      const tr = (db.installmentTrackers || []).find(
+        (t) => Number(t.id) === Number(row.tracker_id) && Number(t.program_access_id) === accessId
+      );
+      if (tr) {
+        tr.session_quota_unlock = Math.max(0, Number(row.session_quota_unlock) || 0);
+      }
+    }
+    return ok(res, computeAccessScheduleQuota(db, access), 'Kuota pertemuan per termin cicilan berhasil diperbarui');
+  });
+
+  // ---- Admin Booking Request Approvals (Mandatory Gate for Scenarios A & B) ----
+  router.get('/admin/booking-requests', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    if (!Array.isArray(db.bookingRequests)) db.bookingRequests = [];
+    const status = String(req.query.status || 'all');
+    const search = String(req.query.search || '').trim().toLowerCase();
+    let list = db.bookingRequests.map((r) => hydrateBookingRequest(db, r));
+    if (status && status !== 'all') {
+      list = list.filter((r) => r.status === status);
+    }
+    if (search) {
+      list = list.filter((r) =>
+        `${r.topic || ''} ${r.student?.name || ''} ${r.mentor?.name || ''} ${r.program?.name || ''}`
+          .toLowerCase()
+          .includes(search)
+      );
+    }
+    list.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+
+    const summary = {
+      pending_admin: db.bookingRequests.filter((r) => r.status === 'PENDING_ADMIN_REVIEW').length,
+      pending_mentor: db.bookingRequests.filter((r) => r.status === 'PENDING_MENTOR_CONFIRMATION').length,
+      booked: db.bookingRequests.filter((r) => r.status === 'BOOKED').length,
+      total_escrow_held: db.bookingRequests
+        .filter((r) => ['PENDING_ADMIN_REVIEW', 'PENDING_MENTOR_CONFIRMATION', 'BOOKED'].includes(r.status))
+        .reduce((sum, r) => sum + Number(r.student_offered_fee || 0), 0),
+    };
+    const mentors = (db.mentors || []).map((m) => ({
+      id: m.id,
+      name: m.name,
+      specialization: m.specialization || 'Pengajar A-Teams',
+      hourly_rate: Number(m.hourly_rate || 0),
+    }));
+    return ok(res, { data: list, summary, mentors }, 'Antrean persetujuan booking berhasil dimuat');
+  });
+
+  router.post('/admin/booking-requests/:id/review', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const reqItem = (db.bookingRequests || []).find((r) => r.id === Number(req.params.id));
+    if (!reqItem) return fail(res, 'Pengajuan booking tidak ditemukan', 404);
+    if (reqItem.status !== 'PENDING_ADMIN_REVIEW') {
+      return fail(res, 'Pengajuan ini sudah ditinjau sebelumnya.', 422);
+    }
+    const decision = req.body?.decision === 'approve' ? 'approve' : 'reject';
+    const now = new Date().toISOString();
+    reqItem.admin_note = String(req.body?.admin_note || '').trim();
+    reqItem.approved_by_admin_id = req.user.id;
+    reqItem.admin_reviewed_at = now;
+    reqItem.updated_at = now;
+
+    if (decision === 'reject') {
+      reqItem.status = 'REJECTED_BY_ADMIN';
+      releaseBookingEscrow(db, ensureWalletsForUser, nextId, reqItem, 'Ditolak oleh Admin');
+      return ok(res, hydrateBookingRequest(db, reqItem), 'Pengajuan ditolak dan saldo escrow dikembalikan ke siswa.');
+    }
+
+    const mentorId = Number(req.body?.mentor_id || reqItem.mentor_id);
+    if (!mentorId) return fail(res, 'Pilih mentor terlebih dahulu sebelum menyetujui.', 422);
+    const approvedStudentFee = Number(req.body?.student_fee ?? reqItem.student_offered_fee);
+    const mentorFee = Number(req.body?.mentor_fee ?? Math.round(approvedStudentFee * 0.85));
+
+    reqItem.mentor_id = mentorId;
+    reqItem.admin_approved_student_fee = approvedStudentFee;
+    reqItem.mentor_fee = mentorFee;
+    reqItem.platform_margin = approvedStudentFee - mentorFee;
+    reqItem.status = 'PENDING_MENTOR_CONFIRMATION';
+
+    return ok(res, hydrateBookingRequest(db, reqItem), 'Pengajuan disetujui Admin dan diteruskan ke Mentor.');
   });
 
   router.post('/admin/program-accesses/grant', auth.requireAuth, auth.requireAdmin, (req, res) => {
@@ -1132,12 +1225,36 @@ export function createAdminRouter(db, auth, upload) {
       notes: req.body?.notes || 'Diterbitkan manual oleh admin.',
     };
     db.certificates.unshift(cert);
+    if (cert.user_id) {
+      recordAchievementLog(db, {
+        user_id: cert.user_id,
+        event_type: 'certificate_issued',
+        title: `Meraih Sertifikat ${cert.program_name}`,
+        description: `No. Seri ${cert.certificate_number} telah diterbitkan dan terverifikasi resmi.`,
+        exp_delta: 0,
+        point_delta: 0,
+        reference_type: 'certificate',
+        reference_id: cert.id,
+      });
+    }
     return ok(res, cert, 'Sertifikat berhasil diterbitkan', 201);
   });
   router.post('/admin/certificates/:id/approve', auth.requireAuth, auth.requireAdmin, (req, res) => {
     const c = db.certificates.find((x) => x.id === Number(req.params.id));
     if (!c) return fail(res, 'Sertifikat tidak ditemukan', 404);
     c.approval_status = 'approved'; c.status = 'issued'; c.revoked_at = null;
+    if (c.user_id) {
+      recordAchievementLog(db, {
+        user_id: c.user_id,
+        event_type: 'certificate_issued',
+        title: `Meraih Sertifikat ${c.program_name}`,
+        description: `No. Seri ${c.certificate_number} telah disetujui dan dapat diverifikasi publik.`,
+        exp_delta: 0,
+        point_delta: 0,
+        reference_type: 'certificate',
+        reference_id: c.id,
+      });
+    }
     return ok(res, c, 'Sertifikat disetujui');
   });
   router.post('/admin/certificates/:id/revoke', auth.requireAuth, auth.requireAdmin, (req, res) => {

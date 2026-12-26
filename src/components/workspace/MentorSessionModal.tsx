@@ -2,8 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import {
-  Users, CheckCircle2, Clock, Loader2, DollarSign,
-  FileText, ShieldCheck, AlertCircle, Video
+  Users, CheckCircle2, Clock, Loader2, Video
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -33,10 +32,6 @@ interface MentorSessionModalProps {
   isLogged?: boolean;
   meetingUrl?: string | null;
   onSuccess?: () => void;
-}
-
-function currency(val: number): string {
-  return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val);
 }
 
 export function MentorSessionModal({
@@ -125,7 +120,7 @@ export function MentorSessionModal({
         }))
       );
 
-      // Lock log and credit honor
+      // Complete session and record log (honor processing runs automatically in backend -> /wallet)
       await apiClient.mentor.completeAndLog(sessionId, {
         topic: topic.trim(),
         notes: notes.trim() || undefined,
@@ -133,7 +128,7 @@ export function MentorSessionModal({
         hourly_rate: hourlyRate,
       });
 
-      alertActions.success('Sesi Berhasil Diselesaikan!', 'Presensi dikunci dan honor telah masuk ke Dompet Mentor Anda.');
+      alertActions.success('Sesi Berhasil Diselesaikan', 'Presensi dan catatan materi sesi telah dikunci.');
       setOpen(false);
       onSuccess?.();
     } catch (err) {
@@ -144,7 +139,6 @@ export function MentorSessionModal({
   };
 
   const presentCount = students.filter((s) => s.status === 'present').length;
-  const estimatedHonor = Math.round((duration / 60) * hourlyRate);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -156,12 +150,12 @@ export function MentorSessionModal({
       </DialogTrigger>
       <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <DialogTitle className="text-xl">{sessionTitle}</DialogTitle>
             {isLogged && (
-              <Badge variant="outline" className="text-emerald-600 border-emerald-300 bg-emerald-50">
+              <Badge variant="outline" className="text-emerald-600 border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300">
                 <CheckCircle2 className="size-3 mr-1" />
-                Sesi Selesai & Honor Terkredit
+                Sesi Selesai
               </Badge>
             )}
           </div>
@@ -258,17 +252,15 @@ export function MentorSessionModal({
               </div>
             </div>
 
-            {/* Honor calculation summary */}
-            <div className="rounded-lg border bg-zinc-50 dark:bg-card p-3.5 flex items-center justify-between text-sm">
-              <div className="flex items-center gap-2 text-zinc-600 dark:text-zinc-400">
+            {/* Session duration & attendance summary (honor & payslip moved to /wallet) */}
+            <div className="rounded-lg border bg-zinc-50 dark:bg-card p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <div className="flex items-center gap-2">
                 <Clock className="size-4" />
-                <span>Durasi: <strong>{duration} menit</strong></span>
-                <span className="text-zinc-300 dark:text-zinc-700">|</span>
-                <span>Honor: <strong>{currency(estimatedHonor)}</strong></span>
+                <span>Durasi sesi: <strong className="text-foreground">{duration} menit</strong></span>
+                <span aria-hidden="true">·</span>
+                <span>Hadir: <strong className="text-foreground">{presentCount}/{students.length} siswa</strong></span>
               </div>
-              <Badge variant="outline" className="text-xs">
-                Kredit Langsung ke Dompet Mentor
-              </Badge>
+              <span>Rekap keuangan tercatat otomatis di Wallet</span>
             </div>
           </div>
         )}
@@ -280,7 +272,7 @@ export function MentorSessionModal({
                 Simpan Draf Presensi
               </Button>
               <Button onClick={() => void handleCompleteAndLog()} disabled={saving || loading || !topic.trim()}>
-                {saving ? <><Loader2 className="size-4 animate-spin mr-2" />Memproses…</> : 'Selesaikan & Kunci Honor'}
+                {saving ? <><Loader2 className="size-4 animate-spin mr-2" />Memproses…</> : 'Selesaikan & Kunci Presensi'}
               </Button>
             </>
           ) : (

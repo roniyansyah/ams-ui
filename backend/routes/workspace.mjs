@@ -10,6 +10,12 @@ import {
 } from '../auth.mjs';
 import { ensurePointAccount, ensureWalletsForUser, nextId } from '../db.mjs';
 import { validateCheckoutVoucher } from './public.mjs';
+import {
+  computeAccessScheduleQuota,
+  hydrateBookingRequest,
+  releaseBookingEscrow,
+  settleBookingEscrowForSession,
+} from '../services/bookingService.mjs';
 
 function hydrateAccess(db, access) {
   const program = db.programs.find((p) => p.id === access.program_id);
@@ -415,6 +421,238 @@ export function createWorkspaceRouter(db, auth) {
     if (!access) return fail(res, 'Forbidden', 403);
     update.acknowledged_at = new Date().toISOString();
     return ok(res, update, 'Pembaruan ditandai sudah dibaca');
+  });
+
+  // ---- Student & Personal Schedule Calendar + Preferences + Note (with 10-step Undo/Redo history) ----
+  const DEFAULT_SCHEDULE_COLORS = [
+    '#0041c2',
+    '#059669',
+    '#d97706',
+    '#7c3aed',
+    '#e11d48',
+    '#0284c7',
+    '#65a30d',
+    '#ea580c',
+  ];
+  const MAX_NOTE_HISTORY = 10;
+
+  function ensureSchedulePreference(userId) {
+    if (!Array.isArray(db.schedulePreferences)) db.schedulePreferences = [];
+    let pref = db.schedulePreferences.find((p) => p.user_id === userId);
+    if (!pref) {
+      pref = {
+        user_id: userId,
+        hidden_program_ids: [],
+        program_colors: {},
+        updated_at: new Date().toISOString(),
+      };
+      db.schedulePreferences.push(pref);
+    }
+    return pref;
+  }
+
+  function ensureScheduleNote(userId) {
+    if (!Array.isArray(db.scheduleNotes)) db.scheduleNotes = [];
+    let note = db.scheduleNotes.find((n) => n.user_id === userId);
+    if (!note) {
+      const now = new Date().toISOString();
+      note = {
+        user_id: userId,
+        items: [],
+        history: [{ items: [], saved_at: now }],
+        history_index: 0,
+        updated_at: now,
+      };
+      db.scheduleNotes.push(note);
+    }
+    return note;
+  }
+
+  function sanitizeNoteItems(rawItems) {
+    if (!Array.isArray(rawItems)) return [];
+    return rawItems
+      .map((item, idx) => ({
+        id: typeof item?.id === 'string' && item.id.trim() ? item.id.trim() : `todo-${Date.now()}-${idx}`,
+        text: typeof item?.text === 'string' ? item.text.trim().slice(0, 500) : '',
+        checked: Boolean(item?.checked),
+      }))
+      .filter((item) => item.text.length > 0)
+      .slice(0, 200);
+  }
+
+  router.get('/workspace/schedules', auth.requireAuth, (req, res) => {
+    const myAccesses = db.programAccesses.filter(
+      (a) => a.user_id === req.user.id && !a.archived_at
+    );
+    const pref = ensureSchedulePreference(req.user.id);
+    const accessByProgramId = new Map();
+    for (const acc of myAccesses) {
+      accessByProgramId.set(acc.program_id, acc);
+    }
+
+    const programs = myAccesses.map((acc, idx) => {
+      const program = db.programs.find((p) => p.id === acc.program_id);
+      const batch = acc.program_batch_id
+        ? db.batches.find((b) => b.id === acc.program_batch_id) || null
+        : null;
+      const colorKey = String(acc.program_id);
+      const color =
+        pref.program_colors?.[colorKey] ||
+        DEFAULT_SCHEDULE_COLORS[idx % DEFAULT_SCHEDULE_COLORS.length];
+      return {
+        program_id: acc.program_id,
+        access_id: acc.id,
+        name: program?.name || 'Program',
+        slug: program?.slug || 'program',
+        category_type: program?.category_type || null,
+        batch_name: batch?.name || null,
+        status: acc.status,
+        color,
+        visible: !pref.hidden_program_ids.includes(acc.program_id),
+      };
+    });
+
+    const programIdSet = new Set(myAccesses.map((a) => a.program_id));
+    const nowMs = Date.now();
+    const sessions = db.sessions
+      .filter((s) => programIdSet.has(s.program_id))
+      .map((s) => {
+        const program = db.programs.find((p) => p.id === s.program_id);
+        const batch = db.batches.find((b) => b.id === s.program_batch_id);
+        const access = accessByProgramId.get(s.program_id);
+        const endMs = new Date(s.ends_at || s.starts_at).getTime();
+        const isCancelled = String(s.status || '').toUpperCase() === 'CANCELLED';
+        const isCompleted = String(s.status || '').toUpperCase() === 'COMPLETED';
+        const isPast = !isCancelled && endMs < nowMs;
+        return {
+          ...s,
+          program_name: program?.name || 'Program',
+          batch_name: batch?.name || null,
+          access_id: access?.id || null,
+          is_past: isPast,
+          is_cancelled: isCancelled,
+          is_completed: isCompleted,
+        };
+      })
+      .sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime());
+
+    return ok(
+      res,
+      {
+        programs,
+        sessions,
+        preferences: {
+          hidden_program_ids: pref.hidden_program_ids,
+          program_colors: pref.program_colors,
+          updated_at: pref.updated_at,
+        },
+      },
+      'Jadwal belajar berhasil dimuat'
+    );
+  });
+
+  router.get('/workspace/schedule-preferences', auth.requireAuth, (req, res) => {
+    const pref = ensureSchedulePreference(req.user.id);
+    return ok(res, pref, 'Preferensi kalender berhasil dimuat');
+  });
+
+  router.put('/workspace/schedule-preferences', auth.requireAuth, (req, res) => {
+    const pref = ensureSchedulePreference(req.user.id);
+    if (Array.isArray(req.body?.hidden_program_ids)) {
+      pref.hidden_program_ids = Array.from(
+        new Set(req.body.hidden_program_ids.map((id) => Number(id)).filter((id) => Number.isFinite(id)))
+      );
+    }
+    if (req.body?.program_colors && typeof req.body.program_colors === 'object') {
+      const nextColors = { ...(pref.program_colors || {}) };
+      for (const [key, val] of Object.entries(req.body.program_colors)) {
+        if (typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val.trim())) {
+          nextColors[String(key)] = val.trim().toLowerCase();
+        }
+      }
+      pref.program_colors = nextColors;
+    }
+    pref.updated_at = new Date().toISOString();
+    return ok(res, pref, 'Preferensi tampilan & warna program berhasil disimpan');
+  });
+
+  router.get('/workspace/schedule-note', auth.requireAuth, (req, res) => {
+    const note = ensureScheduleNote(req.user.id);
+    return ok(
+      res,
+      {
+        items: note.items,
+        history_count: note.history.length,
+        history_index: note.history_index,
+        max_history: MAX_NOTE_HISTORY,
+        can_undo: note.history_index > 0,
+        can_redo: note.history_index < note.history.length - 1,
+        updated_at: note.updated_at,
+        history: note.history.map((h, idx) => ({
+          index: idx,
+          saved_at: h.saved_at,
+          item_count: h.items.length,
+        })),
+      },
+      'Catatan to-do jadwal berhasil dimuat'
+    );
+  });
+
+  router.put('/workspace/schedule-note', auth.requireAuth, (req, res) => {
+    const note = ensureScheduleNote(req.user.id);
+    const action = typeof req.body?.action === 'string' ? req.body.action : 'save';
+    const now = new Date().toISOString();
+
+    if (action === 'undo') {
+      if (note.history_index > 0) {
+        note.history_index -= 1;
+        note.items = structuredClone(note.history[note.history_index].items);
+        note.updated_at = now;
+      }
+    } else if (action === 'redo') {
+      if (note.history_index < note.history.length - 1) {
+        note.history_index += 1;
+        note.items = structuredClone(note.history[note.history_index].items);
+        note.updated_at = now;
+      }
+    } else {
+      const sanitized = sanitizeNoteItems(req.body?.items);
+      // Drop any redo branch past current history_index
+      const baseHistory = note.history.slice(0, note.history_index + 1);
+      baseHistory.push({ items: structuredClone(sanitized), saved_at: now });
+      // Keep current state + up to MAX_NOTE_HISTORY (10) states back
+      const maxSlots = MAX_NOTE_HISTORY + 1;
+      const trimmed = baseHistory.length > maxSlots
+        ? baseHistory.slice(baseHistory.length - maxSlots)
+        : baseHistory;
+      note.history = trimmed;
+      note.history_index = trimmed.length - 1;
+      note.items = structuredClone(sanitized);
+      note.updated_at = now;
+    }
+
+    return ok(
+      res,
+      {
+        items: note.items,
+        history_count: note.history.length,
+        history_index: note.history_index,
+        max_history: MAX_NOTE_HISTORY,
+        can_undo: note.history_index > 0,
+        can_redo: note.history_index < note.history.length - 1,
+        updated_at: note.updated_at,
+        history: note.history.map((h, idx) => ({
+          index: idx,
+          saved_at: h.saved_at,
+          item_count: h.items.length,
+        })),
+      },
+      action === 'undo'
+        ? 'Berhasil mengembalikan riwayat catatan sebelumnya'
+        : action === 'redo'
+          ? 'Berhasil memajukan riwayat catatan'
+          : 'Catatan to-do jadwal berhasil disimpan ke database'
+    );
   });
 
   router.get('/workspace/my-certificates', auth.requireAuth, (req, res) => {
@@ -983,32 +1221,339 @@ export function createWorkspaceRouter(db, auth) {
   // ---- Mentor Portal (A-Teams) ----
   router.get('/mentor/schedules', auth.requireAuth, (req, res) => {
     const mentor = db.mentors.find((m) => m.user_id === req.user.id);
-    const sessions = db.sessions.map((s) => {
-      const program = db.programs.find((p) => p.id === s.program_id);
-      const batch = db.batches.find((b) => b.id === s.program_batch_id);
-      return {
-        ...s,
-        program_name: program?.name || 'Program',
-        batch_name: batch?.name || '-',
-        assigned_mentor_id: mentor?.id || 1,
+    const nowMs = Date.now();
+    const relevantSessions = mentor
+      ? db.sessions.filter(
+          (s) =>
+            !Array.isArray(s.mentor_assignments) ||
+            s.mentor_assignments.length === 0 ||
+            s.mentor_assignments.some((ma) => ma.mentor_id === mentor.id)
+        )
+      : db.sessions;
+
+    const sessions = relevantSessions
+      .map((s) => {
+        const program = db.programs.find((p) => p.id === s.program_id);
+        const batch = db.batches.find((b) => b.id === s.program_batch_id);
+        const log = db.mentorSessionLogs.find(
+          (l) => l.session_id === s.id && (!mentor || l.mentor_id === mentor.id)
+        );
+        const endMs = new Date(s.ends_at || s.starts_at).getTime();
+        const isCancelled = String(s.status || '').toUpperCase() === 'CANCELLED';
+        const isCompleted = String(s.status || '').toUpperCase() === 'COMPLETED' || Boolean(log);
+        const isPast = !isCancelled && endMs < nowMs;
+        return {
+          ...s,
+          program_name: program?.name || 'Program',
+          batch_name: batch?.name || '-',
+          assigned_mentor_id: mentor?.id || 1,
+          is_logged: Boolean(log),
+          honor: log?.honor_amount ?? null,
+          is_past: isPast,
+          is_cancelled: isCancelled,
+          is_completed: isCompleted,
+        };
+      })
+      .sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime());
+
+    return ok(
+      res,
+      sessions,
+      'Jadwal mengajar berhasil dimuat'
+    );
+  });
+
+  // ---- Mentor Teaching Available Time (self-service backed by db.availableTimes) ----
+  function resolveMentorForUser(user) {
+    return db.mentors.find((m) => m.user_id === user.id) || db.mentors[0] || null;
+  }
+
+  function hydrateAvailableSlot(slot) {
+    const branch = slot.branch_id
+      ? db.branches.find((b) => b.id === Number(slot.branch_id)) || null
+      : null;
+    const room = slot.physical_room_id
+      ? db.physicalRooms.find((r) => r.id === Number(slot.physical_room_id)) || null
+      : null;
+    return {
+      ...slot,
+      branch: branch ? { id: branch.id, name: branch.name, code: branch.code } : null,
+      physical_room: room
+        ? { id: room.id, name: room.name, code: room.code, branch_id: room.branch_id }
+        : null,
+    };
+  }
+
+  function timeToMinutes(hhmm) {
+    const [h, m] = String(hhmm || '00:00').split(':').map(Number);
+    return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+  }
+
+  function minutesToTime(total) {
+    const clamped = Math.max(0, Math.min(23 * 60 + 59, total));
+    const h = String(Math.floor(clamped / 60)).padStart(2, '0');
+    const m = String(clamped % 60).padStart(2, '0');
+    return `${h}:${m}`;
+  }
+
+  router.get('/mentor/available-times', auth.requireAuth, (req, res) => {
+    const mentor = resolveMentorForUser(req.user);
+    const list = (db.availableTimes || [])
+      .filter((s) => !mentor || s.mentor_id === mentor.id)
+      .map(hydrateAvailableSlot)
+      .sort((a, b) => {
+        const dateCmp = String(a.date || '').localeCompare(String(b.date || ''));
+        if (dateCmp !== 0) return dateCmp;
+        return String(a.start_time || '').localeCompare(String(b.start_time || ''));
+      });
+
+    return ok(
+      res,
+      {
+        slots: list,
+        branches: (db.branches || []).map((b) => ({ id: b.id, name: b.name, code: b.code })),
+        rooms: (db.physicalRooms || []).map((r) => ({
+          id: r.id,
+          branch_id: r.branch_id,
+          name: r.name,
+          code: r.code,
+          capacity: r.capacity,
+        })),
+        mentor_id: mentor?.id || null,
+        mentor_name: mentor?.name || req.user.name,
+      },
+      'Slot ketersediaan mengajar berhasil dimuat'
+    );
+  });
+
+  router.post('/mentor/available-times', auth.requireAuth, (req, res) => {
+    const mentor = resolveMentorForUser(req.user);
+    if (!Array.isArray(db.availableTimes)) db.availableTimes = [];
+
+    const mode = req.body?.mode === 'bulk' ? 'bulk' : 'single';
+    const topic = String(req.body?.learning_topic || '').trim() || 'Konsultasi / Mengajar Umum';
+    const teachingMode = ['ONLINE', 'OFFLINE', 'HYBRID'].includes(String(req.body?.teaching_mode || '').toUpperCase())
+      ? String(req.body.teaching_mode).toUpperCase()
+      : 'ONLINE';
+    const branchId = req.body?.branch_id ? Number(req.body.branch_id) : (req.user.branch_id || 1);
+    const roomId = req.body?.physical_room_id ? Number(req.body.physical_room_id) : null;
+    const roomObj = roomId ? db.physicalRooms.find((r) => r.id === roomId) : null;
+    const location =
+      String(req.body?.location || '').trim() ||
+      (roomObj ? roomObj.name : teachingMode === 'ONLINE' ? 'Ruang Online (Zoom/Meet)' : 'Lokasi Cabang');
+    const maxCapacity = Math.max(1, Number(req.body?.max_capacity) || 1);
+    const notes = String(req.body?.notes || '').trim() || null;
+    const feeMinRaw = req.body?.fee_min !== undefined && req.body?.fee_min !== '' ? Number(req.body.fee_min) : null;
+    const feeMaxRaw = req.body?.fee_max !== undefined && req.body?.fee_max !== '' ? Number(req.body.fee_max) : null;
+    const feeMin = feeMinRaw !== null && Number.isFinite(feeMinRaw) && feeMinRaw >= 0 ? feeMinRaw : null;
+    const feeMax = feeMaxRaw !== null && Number.isFinite(feeMaxRaw) && feeMaxRaw >= 0 ? feeMaxRaw : feeMin;
+    const feeUnit = req.body?.fee_unit === 'PER_HOUR' ? 'PER_HOUR' : 'PER_SESSION';
+    const programId = req.body?.program_id ? Number(req.body.program_id) : null;
+    const createdSlots = [];
+
+    if (mode === 'bulk') {
+      const startDateStr = String(req.body?.start_date || '').slice(0, 10);
+      const endDateStr = String(req.body?.end_date || startDateStr).slice(0, 10);
+      const startMin = timeToMinutes(req.body?.start_time || '09:00');
+      const endMin = timeToMinutes(req.body?.end_time || '15:00');
+      const duration = Math.max(15, Math.min(360, Number(req.body?.duration_minutes) || 60));
+      const breakMin = Math.max(0, Math.min(120, Number(req.body?.break_minutes) || 0));
+      const allowedDays = Array.isArray(req.body?.days_of_week)
+        ? req.body.days_of_week.map(Number)
+        : [1, 2, 3, 4, 5];
+
+      if (!startDateStr || !endDateStr || endMin <= startMin || allowedDays.length === 0) {
+        return fail(res, 'Pastikan rentang tanggal, hari, dan jam mulai–selesai valid.', 422);
+      }
+
+      const startDt = new Date(`${startDateStr}T00:00:00`);
+      const endDt = new Date(`${endDateStr}T00:00:00`);
+      if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime()) || endDt < startDt) {
+        return fail(res, 'Rentang tanggal tidak valid.', 422);
+      }
+
+      const maxDays = 60;
+      let dayCount = 0;
+      for (let d = new Date(startDt); d <= endDt && dayCount < maxDays; d.setDate(d.getDate() + 1), dayCount += 1) {
+        if (!allowedDays.includes(d.getDay())) continue;
+        const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        for (let t = startMin; t + duration <= endMin; t += duration + breakMin) {
+          const slot = {
+            id: nextId(db.availableTimes),
+            mentor_id: mentor?.id || 1,
+            branch_id: branchId,
+            physical_room_id: roomId,
+            learning_topic: topic,
+            date: dateKey,
+            start_time: minutesToTime(t),
+            end_time: minutesToTime(t + duration),
+            duration_minutes: duration,
+            teaching_mode: teachingMode,
+            max_capacity: maxCapacity,
+            program_id: programId,
+            fee_min: feeMin,
+            fee_max: feeMax,
+            fee_unit: feeUnit,
+            slot_status: 'available',
+            location,
+            notes,
+          };
+          db.availableTimes.push(slot);
+          createdSlots.push(hydrateAvailableSlot(slot));
+        }
+      }
+      if (createdSlots.length === 0) {
+        return fail(res, 'Tidak ada slot yang terbentuk dari kombinasi hari dan durasi tersebut.', 422);
+      }
+    } else {
+      const dateStr = String(req.body?.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+      const startTime = String(req.body?.start_time || '16:00').slice(0, 5);
+      const endTime = String(req.body?.end_time || '17:30').slice(0, 5);
+      const duration = timeToMinutes(endTime) - timeToMinutes(startTime);
+      if (!dateStr || duration <= 0) {
+        return fail(res, 'Tanggal dan rentang jam selesai harus setelah jam mulai.', 422);
+      }
+      const slot = {
+        id: nextId(db.availableTimes),
+        mentor_id: mentor?.id || 1,
+        branch_id: branchId,
+        physical_room_id: roomId,
+        learning_topic: topic,
+        date: dateStr,
+        start_time: startTime,
+        end_time: endTime,
+        duration_minutes: duration,
+        teaching_mode: teachingMode,
+        max_capacity: maxCapacity,
+        program_id: programId,
+        fee_min: feeMin,
+        fee_max: feeMax,
+        fee_unit: feeUnit,
+        slot_status: req.body?.slot_status === 'blocked' ? 'blocked' : 'available',
+        location,
+        notes,
       };
-    });
-    return ok(res, sessions, 'Jadwal mengajar berhasil dimuat');
+      db.availableTimes.push(slot);
+      createdSlots.push(hydrateAvailableSlot(slot));
+    }
+
+    return ok(
+      res,
+      { created: createdSlots, count: createdSlots.length },
+      `${createdSlots.length} slot waktu mengajar berhasil ditambahkan`,
+      201
+    );
+  });
+
+  router.patch('/mentor/available-times/:id', auth.requireAuth, (req, res) => {
+    const mentor = resolveMentorForUser(req.user);
+    const slot = (db.availableTimes || []).find(
+      (s) => s.id === Number(req.params.id) && (!mentor || s.mentor_id === mentor.id)
+    );
+    if (!slot) return fail(res, 'Slot waktu tidak ditemukan.', 404);
+    if (slot.slot_status === 'booked') {
+      return fail(res, 'Slot yang sudah dipesan siswa tidak dapat diubah.', 422);
+    }
+
+    if (req.body?.slot_status === 'available' || req.body?.slot_status === 'blocked') {
+      slot.slot_status = req.body.slot_status;
+    }
+    if (typeof req.body?.learning_topic === 'string' && req.body.learning_topic.trim()) {
+      slot.learning_topic = req.body.learning_topic.trim();
+    }
+    if (typeof req.body?.date === 'string' && req.body.date.slice(0, 10)) {
+      slot.date = req.body.date.slice(0, 10);
+    }
+    if (typeof req.body?.start_time === 'string') slot.start_time = req.body.start_time.slice(0, 5);
+    if (typeof req.body?.end_time === 'string') slot.end_time = req.body.end_time.slice(0, 5);
+    if (typeof req.body?.location === 'string') slot.location = req.body.location.trim();
+    if (req.body?.notes !== undefined) slot.notes = String(req.body.notes || '').trim() || null;
+    if (req.body?.fee_min !== undefined) slot.fee_min = req.body.fee_min === '' ? null : Number(req.body.fee_min);
+    if (req.body?.fee_max !== undefined) slot.fee_max = req.body.fee_max === '' ? null : Number(req.body.fee_max);
+    if (req.body?.fee_unit === 'PER_HOUR' || req.body?.fee_unit === 'PER_SESSION') slot.fee_unit = req.body.fee_unit;
+
+    return ok(res, hydrateAvailableSlot(slot), 'Slot ketersediaan berhasil diperbarui');
+  });
+
+  router.delete('/mentor/available-times/:id', auth.requireAuth, (req, res) => {
+    const mentor = resolveMentorForUser(req.user);
+    const idx = (db.availableTimes || []).findIndex(
+      (s) => s.id === Number(req.params.id) && (!mentor || s.mentor_id === mentor.id)
+    );
+    if (idx < 0) return fail(res, 'Slot waktu tidak ditemukan.', 404);
+    if (db.availableTimes[idx].slot_status === 'booked') {
+      return fail(res, 'Slot yang sudah dipesan siswa tidak dapat dihapus.', 422);
+    }
+    db.availableTimes.splice(idx, 1);
+    return ok(res, null, 'Slot ketersediaan berhasil dihapus');
   });
 
   router.get('/mentor/session-logs', auth.requireAuth, (req, res) => {
     const mentor = db.mentors.find((m) => m.user_id === req.user.id);
-    const logs = mentor
+    const rawLogs = mentor
       ? db.mentorSessionLogs.filter((l) => l.mentor_id === mentor.id)
       : db.mentorSessionLogs;
-    return ok(res, { data: logs, summary: { total_sessions: logs.length, total_honor: logs.reduce((s, l) => s + Number(l.honor_amount || 0), 0) } }, 'Log sesi mengajar berhasil dimuat');
+    const logs = rawLogs.map((l) => {
+      const session = db.sessions.find((s) => s.id === l.session_id);
+      const program = session ? db.programs.find((p) => p.id === session.program_id) : null;
+      const presentCount = db.attendances.filter(
+        (a) => a.session_id === l.session_id && (a.status === 'present' || a.status === 'late')
+      ).length;
+      return {
+        ...l,
+        payslip_number: `SLIP-ARK-${String(l.id).padStart(4, '0')}`,
+        program_name: program?.name || 'Program Arkanin',
+        student_count: presentCount || l.student_count || 0,
+        total_honor: Number(l.honor_amount ?? l.total_honor ?? 0),
+      };
+    });
+    return ok(
+      res,
+      {
+        data: logs,
+        summary: {
+          total_sessions: logs.length,
+          total_honor: logs.reduce((s, l) => s + Number(l.honor_amount ?? l.total_honor ?? 0), 0),
+        },
+      },
+      'Log sesi mengajar berhasil dimuat'
+    );
   });
 
   router.get('/mentor/payslips/:id', auth.requireAuth, (req, res) => {
     const log = db.mentorSessionLogs.find((l) => l.id === Number(req.params.id));
     if (!log) return fail(res, 'Slip honor tidak ditemukan', 404);
     const mentor = db.mentors.find((m) => m.id === log.mentor_id);
-    return ok(res, { ...log, mentor_name: mentor?.name || req.user.name, issued_at: log.created_at }, 'Slip honor berhasil dimuat');
+    const session = db.sessions.find((s) => s.id === log.session_id);
+    const program = session ? db.programs.find((p) => p.id === session.program_id) : null;
+    const presentCount = db.attendances.filter(
+      (a) => a.session_id === log.session_id && (a.status === 'present' || a.status === 'late')
+    ).length;
+    const totalHonor = Number(log.honor_amount ?? log.total_honor ?? 0);
+    return ok(
+      res,
+      {
+        ...log,
+        payslip_number: `SLIP-ARK-${String(log.id).padStart(4, '0')}`,
+        mentor: {
+          name: mentor?.name || req.user.name,
+          specialization: mentor?.specialization || 'Pengajar A-Teams',
+        },
+        session: {
+          program: program?.name || 'Program Arkanin',
+          topic: log.topic,
+          duration_minutes: log.duration_minutes,
+          student_count: presentCount || log.student_count || 0,
+        },
+        payment: {
+          total_honor: totalHonor,
+          hourly_rate: Number(log.hourly_rate || 0),
+        },
+        mentor_name: mentor?.name || req.user.name,
+        issued_at: log.created_at,
+      },
+      'Slip honor berhasil dimuat'
+    );
   });
 
   router.get('/mentor/sessions/:sessionId/attendances', auth.requireAuth, (req, res) => {
@@ -1092,7 +1637,273 @@ export function createWorkspaceRouter(db, auth) {
       description: `Honor mengajar: ${log.topic}`,
       created_at: log.created_at,
     });
+    // Settle linked booking escrow hold if this session originated from a booking request
+    settleBookingEscrowForSession(db, ensureWalletsForUser, sessionId);
     return ok(res, log, 'Sesi selesai dan honor telah masuk ke Dompet Mentor', 201);
+  });
+
+  // ---- Schedule Quotas, Mentor Slot Marketplace & Dual Booking Requests ----
+  router.get('/workspace/schedule-quotas', auth.requireAuth, (req, res) => {
+    const accesses = (db.programAccesses || []).filter(
+      (a) => a.user_id === req.user.id && ['ACTIVE', 'WAITING', 'COMPLETED'].includes(a.status)
+    );
+    const quotas = accesses.map((a) => computeAccessScheduleQuota(db, a));
+    const { studentWallet, mentorWallet } = ensureWalletsForUser(db, req.user.id);
+    const mentors = (db.mentors || []).map((m) => ({
+      id: m.id,
+      name: m.name,
+      specialization: m.specialization || 'Pengajar A-Teams',
+      hourly_rate: Number(m.hourly_rate || 0),
+    }));
+    return ok(
+      res,
+      {
+        quotas,
+        mentors,
+        wallet_balance: Number(studentWallet.balance || 0) + Number(mentorWallet.balance || 0),
+        wallet_pending: Number(studentWallet.pending_balance || 0) + Number(mentorWallet.pending_balance || 0),
+      },
+      'Kuota pertemuan jadwal berhasil dimuat'
+    );
+  });
+
+  router.get('/workspace/available-mentor-slots', auth.requireAuth, (req, res) => {
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const programId = req.query.program_id ? Number(req.query.program_id) : null;
+    let slots = (db.availableTimes || [])
+      .filter((s) => s.slot_status === 'available')
+      .map((s) => {
+        const mentor = (db.mentors || []).find((m) => m.id === Number(s.mentor_id));
+        const program = s.program_id
+          ? (db.programs || []).find((p) => p.id === Number(s.program_id))
+          : null;
+        return {
+          ...hydrateAvailableSlot(s),
+          mentor: mentor
+            ? { id: mentor.id, name: mentor.name, specialization: mentor.specialization || 'Pengajar A-Teams' }
+            : { id: s.mentor_id, name: 'Mentor A-Teams', specialization: 'Umum' },
+          program: program ? { id: program.id, name: program.name } : null,
+        };
+      });
+    if (programId) {
+      slots = slots.filter((s) => !s.program_id || Number(s.program_id) === programId);
+    }
+    if (search) {
+      slots = slots.filter((s) =>
+        `${s.learning_topic || ''} ${s.mentor?.name || ''} ${s.mentor?.specialization || ''} ${s.program?.name || ''} ${s.location || ''}`
+          .toLowerCase()
+          .includes(search)
+      );
+    }
+    slots.sort((a, b) => `${a.date} ${a.start_time}`.localeCompare(`${b.date} ${b.start_time}`));
+    return ok(res, slots, 'Daftar slot tersedia mentor berhasil dimuat');
+  });
+
+  router.get('/workspace/booking-requests', auth.requireAuth, (req, res) => {
+    if (!Array.isArray(db.bookingRequests)) db.bookingRequests = [];
+    const list = db.bookingRequests
+      .filter((r) => Number(r.student_user_id) === Number(req.user.id))
+      .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      .map((r) => hydrateBookingRequest(db, r));
+    return ok(res, list, 'Daftar pengajuan jadwal berhasil dimuat');
+  });
+
+  router.post('/workspace/booking-requests', auth.requireAuth, (req, res) => {
+    if (!Array.isArray(db.bookingRequests)) db.bookingRequests = [];
+    const sourceFlow = req.body?.source_flow === 'MENTOR_SLOT' ? 'MENTOR_SLOT' : 'STUDENT_REQUEST';
+    const accessId = Number(req.body?.program_access_id);
+    const access = (db.programAccesses || []).find(
+      (a) => a.id === accessId && (a.user_id === req.user.id || userIsAdmin(req.user))
+    );
+    if (!access) return fail(res, 'Enrollment program tidak ditemukan.', 404);
+
+    const quota = computeAccessScheduleQuota(db, access);
+    if (quota.has_schedule_component && quota.remaining_unlocked <= 0) {
+      return fail(res, 'Kuota pertemuan terbuka dari termin cicilan Anda sudah habis.', 422);
+    }
+
+    const offeredFee = Number(req.body?.student_offered_fee || 0);
+    if (!Number.isFinite(offeredFee) || offeredFee <= 0) {
+      return fail(res, 'Nominal biaya yang diajukan harus lebih dari Rp0.', 422);
+    }
+
+    const { studentWallet, mentorWallet } = ensureWalletsForUser(db, req.user.id);
+    const totalAvailable = Number(studentWallet.balance || 0) + Number(mentorWallet.balance || 0);
+    if (totalAvailable < offeredFee) {
+      return fail(res, 'Saldo wallet Anda tidak mencukupi untuk menahan escrow biaya pengajuan ini.', 422);
+    }
+
+    let slot = null;
+    if (sourceFlow === 'MENTOR_SLOT') {
+      slot = (db.availableTimes || []).find(
+        (s) => s.id === Number(req.body?.available_time_id) && s.slot_status === 'available'
+      );
+      if (!slot) return fail(res, 'Slot mentor tidak tersedia atau sudah dipesan.', 404);
+    }
+
+    // Hold escrow from student_wallet first (fallback to mentor_wallet for unified balance accounts)
+    const fromStudent = Math.min(Number(studentWallet.balance || 0), offeredFee);
+    const fromMentor = offeredFee - fromStudent;
+    studentWallet.balance = Number(studentWallet.balance || 0) - fromStudent;
+    if (fromMentor > 0) mentorWallet.balance = Number(mentorWallet.balance || 0) - fromMentor;
+    studentWallet.pending_balance = Number(studentWallet.pending_balance || 0) + offeredFee;
+    studentWallet.updated_at = new Date().toISOString();
+
+    const now = new Date().toISOString();
+    const requestId = nextId(db.bookingRequests);
+    const holdId = nextId(db.walletHolds);
+    const hold = {
+      id: holdId,
+      user_id: req.user.id,
+      wallet_id: studentWallet.id,
+      amount: offeredFee,
+      reason: `Escrow pengajuan jadwal: ${String(req.body?.topic || slot?.learning_topic || 'Sesi Mentoring').trim()}`,
+      release_condition: 'Dilepas saat ditolak/dibatalkan atau diselesaikan saat presensi terkunci',
+      status: 'held',
+      hold_type: 'BOOKING_ESCROW',
+      booking_request_id: requestId,
+      released_at: null,
+      created_at: now,
+    };
+    db.walletHolds.unshift(hold);
+
+    db.walletTransactions.unshift({
+      id: nextId(db.walletTransactions),
+      wallet_id: studentWallet.id,
+      user_id: req.user.id,
+      type: 'debit',
+      reference_type: 'booking_escrow_hold',
+      reference_id: requestId,
+      amount: offeredFee,
+      balance_after: studentWallet.balance + mentorWallet.balance,
+      description: `Hold escrow pengajuan jadwal #${requestId}`,
+      created_at: now,
+    });
+
+    const newReq = {
+      id: requestId,
+      source_flow: sourceFlow,
+      program_access_id: access.id,
+      program_id: access.program_id,
+      student_user_id: req.user.id,
+      mentor_id: slot ? Number(slot.mentor_id) : (req.body?.mentor_id ? Number(req.body.mentor_id) : null),
+      available_time_id: slot ? slot.id : null,
+      requested_date: String(slot?.date || req.body?.requested_date || '').slice(0, 10),
+      start_time: String(slot?.start_time || req.body?.start_time || '16:00').slice(0, 5),
+      end_time: String(slot?.end_time || req.body?.end_time || '17:30').slice(0, 5),
+      mode: String(slot?.teaching_mode || req.body?.mode || 'ONLINE').toUpperCase(),
+      location: String(slot?.location || req.body?.location || 'Ruang Online').trim(),
+      topic: String(req.body?.topic || slot?.learning_topic || 'Sesi Mentoring').trim(),
+      student_offered_fee: offeredFee,
+      admin_approved_student_fee: null,
+      mentor_fee: null,
+      platform_margin: null,
+      wallet_hold_id: holdId,
+      session_id: null,
+      status: 'PENDING_ADMIN_REVIEW',
+      student_note: String(req.body?.student_note || '').trim(),
+      admin_note: '',
+      mentor_note: '',
+      approved_by_admin_id: null,
+      admin_reviewed_at: null,
+      mentor_responded_at: null,
+      created_at: now,
+      updated_at: now,
+    };
+    db.bookingRequests.unshift(newReq);
+
+    return ok(res, hydrateBookingRequest(db, newReq), 'Pengajuan jadwal dikirim ke Admin dan saldo escrow berhasil ditahan.', 201);
+  });
+
+  router.post('/workspace/booking-requests/:id/cancel', auth.requireAuth, (req, res) => {
+    const reqItem = (db.bookingRequests || []).find(
+      (r) => r.id === Number(req.params.id) && (Number(r.student_user_id) === Number(req.user.id) || userIsAdmin(req.user))
+    );
+    if (!reqItem) return fail(res, 'Pengajuan jadwal tidak ditemukan.', 404);
+    if (!['PENDING_ADMIN_REVIEW', 'PENDING_MENTOR_CONFIRMATION'].includes(reqItem.status)) {
+      return fail(res, 'Pengajuan ini sudah tidak dapat dibatalkan.', 422);
+    }
+    reqItem.status = 'CANCELLED';
+    reqItem.updated_at = new Date().toISOString();
+    releaseBookingEscrow(db, ensureWalletsForUser, nextId, reqItem, 'Dibatalkan oleh siswa');
+    return ok(res, hydrateBookingRequest(db, reqItem), 'Pengajuan dibatalkan dan saldo escrow telah dikembalikan.');
+  });
+
+  router.get('/mentor/booking-requests', auth.requireAuth, (req, res) => {
+    const mentor = resolveMentorForUser(req.user);
+    if (!Array.isArray(db.bookingRequests)) db.bookingRequests = [];
+    const list = db.bookingRequests
+      .filter((r) => !mentor || Number(r.mentor_id) === Number(mentor.id))
+      .filter((r) => ['PENDING_MENTOR_CONFIRMATION', 'BOOKED', 'COMPLETED', 'REJECTED_BY_MENTOR'].includes(r.status))
+      .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+      .map((r) => hydrateBookingRequest(db, r));
+    return ok(res, list, 'Daftar pengajuan booking mentor berhasil dimuat');
+  });
+
+  router.post('/mentor/booking-requests/:id/respond', auth.requireAuth, (req, res) => {
+    const mentor = resolveMentorForUser(req.user);
+    const reqItem = (db.bookingRequests || []).find(
+      (r) => r.id === Number(req.params.id) && (!mentor || Number(r.mentor_id) === Number(mentor.id) || userIsAdmin(req.user))
+    );
+    if (!reqItem) return fail(res, 'Pengajuan jadwal tidak ditemukan.', 404);
+    if (reqItem.status !== 'PENDING_MENTOR_CONFIRMATION') {
+      return fail(res, 'Pengajuan ini tidak sedang menunggu konfirmasi mentor.', 422);
+    }
+    const decision = req.body?.decision === 'approve' ? 'approve' : 'reject';
+    const now = new Date().toISOString();
+    reqItem.mentor_note = String(req.body?.mentor_note || '').trim();
+    reqItem.mentor_responded_at = now;
+    reqItem.updated_at = now;
+
+    if (decision === 'reject') {
+      reqItem.status = 'REJECTED_BY_MENTOR';
+      releaseBookingEscrow(db, ensureWalletsForUser, nextId, reqItem, 'Ditolak oleh mentor');
+      return ok(res, hydrateBookingRequest(db, reqItem), 'Pengajuan ditolak dan saldo escrow dikembalikan ke siswa.');
+    }
+
+    // Approve -> mark available slot booked & create db.sessions entry
+    if (reqItem.available_time_id) {
+      const slot = (db.availableTimes || []).find((s) => s.id === Number(reqItem.available_time_id));
+      if (slot) slot.slot_status = 'booked';
+    }
+    const startsIso = new Date(`${reqItem.requested_date}T${reqItem.start_time}:00+07:00`).toISOString();
+    const endsIso = new Date(`${reqItem.requested_date}T${reqItem.end_time}:00+07:00`).toISOString();
+    const newSession = {
+      id: nextId(db.sessions),
+      program_id: reqItem.program_id,
+      program_batch_id: null,
+      title: reqItem.topic || 'Sesi Mentoring Terjadwal',
+      description: reqItem.student_note || reqItem.admin_note || '',
+      starts_at: startsIso,
+      ends_at: endsIso,
+      timezone: 'Asia/Jakarta',
+      mode: reqItem.mode || 'ONLINE',
+      location: reqItem.location || 'Ruang Online',
+      meeting_url: reqItem.mode === 'OFFLINE' ? null : 'https://zoom.us/j/arkanin-booking',
+      status: 'SCHEDULED',
+      capacity: 1,
+      reserved_count: 1,
+      mentor_assignment_mode: 'HYBRID',
+      mentor_assignments: [
+        {
+          id: nextId(db.sessions) + 100,
+          role: 'PRIMARY',
+          status: 'CONFIRMED',
+          capacity: 1,
+          reserved_count: 1,
+          mentor: {
+            id: mentor?.id || reqItem.mentor_id || 1,
+            name: mentor?.name || req.user.name,
+            specialization: mentor?.specialization || 'Pengajar A-Teams',
+          },
+        },
+      ],
+    };
+    db.sessions.push(newSession);
+    reqItem.session_id = newSession.id;
+    reqItem.status = 'BOOKED';
+
+    return ok(res, hydrateBookingRequest(db, reqItem), 'Booking dikonfirmasi dan jadwal telah masuk ke kalender.');
   });
 
   // ---- CBT Exams (Student) ----

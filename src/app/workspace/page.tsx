@@ -20,6 +20,7 @@ import {
   Search,
   SlidersHorizontal,
   Tag,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion, useMotionValueEvent, useScroll } from 'framer-motion';
@@ -42,6 +43,8 @@ import {
 } from '@/components/ui/select';
 import { ViewToggle, type ViewMode } from '@/components/ui/view-toggle';
 import { MentorWorkspaceView } from '@/components/workspace/MentorWorkspaceView';
+import { ScheduleCalendarView } from '@/components/workspace/ScheduleCalendarView';
+import { ScheduleWorkspaceShell } from '@/components/workspace/ScheduleWorkspaceShell';
 import { WorkspaceMaterialsView } from '@/components/workspace/WorkspaceMaterialsView';
 import { apiClient } from '@/lib/api';
 import { alertActions } from '@/store/useAlertStore';
@@ -178,14 +181,8 @@ function AccessCard({
 }) {
   const isArchived = Boolean(access.archived_at);
   const coverSrc = access.program.cover_url || access.program.thumbnail_url;
-  const tagLabels = Array.from(
-    new Set(
-      [
-        access.program.category_type,
-        ...(access.program.tags?.slice(0, 2).map((t) => t.name) ?? []),
-      ].filter((v): v is string => Boolean(v))
-    )
-  );
+  const visibleTags = access.program.tags?.slice(0, 3) ?? [];
+  const extraTagCount = Math.max(0, (access.program.tags?.length ?? 0) - visibleTags.length);
   const showCornerBadge = isArchived || access.status !== 'ACTIVE';
 
   return (
@@ -196,89 +193,120 @@ function AccessCard({
       className="h-full"
     >
       <Card className="group flex h-full flex-col overflow-hidden rounded-2xl border-border bg-card shadow-none transition-colors hover:border-foreground/25">
-        {/* Program Cover */}
-        <Link
-          href={`/workspace/accesses/${access.id}`}
-          className={`relative block aspect-[16/10] w-full shrink-0 overflow-hidden bg-gradient-to-br ${getCoverTone(access.program.category_type)}`}
-          aria-label={`Lihat detail ${access.program.name}`}
+        {/* Program Cover with top-left icon actions (TrendingUp Detail + Archive/Restore) */}
+        <div
+          className={`relative aspect-[16/10] w-full shrink-0 overflow-hidden bg-gradient-to-br ${getCoverTone(access.program.category_type)}`}
         >
-          {coverSrc ? (
-            <img
-              src={coverSrc}
-              alt={access.program.name}
-              className="size-full object-cover transition-transform duration-300 group-hover:scale-105"
-            />
-          ) : (
-            <div className="grid size-full place-items-center text-muted-foreground/45 transition-transform duration-300 group-hover:scale-105">
-              <BookOpen className="size-8 sm:size-10" strokeWidth={1.5} />
-            </div>
-          )}
+          <Link
+            href={`/workspace/accesses/${access.id}`}
+            className="block size-full"
+            aria-label={`Detail program ${access.program.name}`}
+          >
+            {coverSrc ? (
+              <img
+                src={coverSrc}
+                alt={access.program.name}
+                className="size-full object-cover transition-transform duration-300 group-hover:scale-105"
+              />
+            ) : (
+              <div className="grid size-full place-items-center text-muted-foreground/45 transition-transform duration-300 group-hover:scale-105">
+                <BookOpen className="size-10" strokeWidth={1.5} />
+              </div>
+            )}
+          </Link>
+
+          {/* Top-left floating icon actions: Detail Program (TrendingUp) & Archive/Restore */}
+          <div className="absolute left-2.5 top-2.5 z-10 flex items-center gap-1.5">
+            <Button
+              asChild
+              variant="secondary"
+              size="icon"
+              className="size-8 rounded-lg border border-border/70 bg-background/90 text-foreground shadow-sm backdrop-blur-md transition-colors hover:bg-primary hover:text-primary-foreground"
+            >
+              <Link
+                href={`/workspace/accesses/${access.id}`}
+                title="Detail Program"
+                aria-label={`Detail Program ${access.program.name}`}
+              >
+                <TrendingUp className="size-4" />
+              </Link>
+            </Button>
+
+            {isArchived ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="icon"
+                className="size-8 rounded-lg border border-border/70 bg-background/90 text-foreground shadow-sm backdrop-blur-md transition-colors hover:bg-primary hover:text-primary-foreground"
+                title="Pulihkan ke daftar utama"
+                aria-label={`Pulihkan ${access.program.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRestore(access.id);
+                }}
+              >
+                <RotateCcw className="size-3.5" />
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="secondary"
+                size="icon"
+                className="size-8 rounded-lg border border-border/70 bg-background/90 text-muted-foreground shadow-sm backdrop-blur-md transition-colors hover:bg-background hover:text-foreground"
+                title="Arsipkan program"
+                aria-label={`Arsipkan ${access.program.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onArchive(access.id);
+                }}
+              >
+                <Archive className="size-3.5" />
+              </Button>
+            )}
+          </div>
 
           {showCornerBadge && (
             <Badge
               variant="outline"
-              className={`absolute right-2 top-2 border backdrop-blur-sm text-[10px] font-medium ${getStatusBadgeClass(access.status, isArchived)}`}
+              className={`absolute right-2.5 top-2.5 border backdrop-blur-sm text-[10px] font-medium ${getStatusBadgeClass(access.status, isArchived)}`}
             >
               {getStatusText(access.status, isArchived)}
             </Badge>
           )}
-        </Link>
+        </div>
 
-        {/* Minimalist Content: Title, Tags, Short Description, Detail Program & Archive */}
-        <CardContent className="flex flex-1 flex-col gap-2 p-3 sm:gap-2.5 sm:p-4">
-          <div className="min-w-0 space-y-1">
-            <Link
-              href={`/workspace/accesses/${access.id}`}
-              className="line-clamp-2 text-xs font-semibold leading-snug tracking-tight text-foreground transition-colors hover:text-primary sm:text-[15px]"
-            >
-              {access.program.name}
-            </Link>
+        {/* Ultra-clean Bottom Section: Title, Category & Related Tags only */}
+        <CardContent className="flex flex-1 flex-col gap-2 p-4">
+          <Link
+            href={`/workspace/accesses/${access.id}`}
+            className="line-clamp-2 text-base font-semibold leading-snug tracking-tight text-foreground transition-colors hover:text-primary"
+          >
+            {access.program.name}
+          </Link>
 
-            {tagLabels.length > 0 && (
-              <p className="truncate text-[10px] font-medium text-muted-foreground sm:text-[11px]">
-                {tagLabels.join(' · ')}
-              </p>
-            )}
-          </div>
-
-          <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground sm:text-xs">
-            {access.program.short_description || 'Akses materi, jadwal, dan evaluasi program Anda.'}
-          </p>
-
-          <div className="mt-auto grid grid-cols-[1fr_auto] items-center gap-1.5 pt-2 sm:gap-2 sm:pt-3">
-            <Button
-              asChild
-              size="sm"
-              className="h-8 w-full rounded-lg px-2 text-[11px] font-medium sm:h-9 sm:px-3 sm:text-xs"
-            >
-              <Link href={`/workspace/accesses/${access.id}`}>
-                <span className="truncate">Detail Program</span>
-              </Link>
-            </Button>
-            {isArchived ? (
-              <Button
-                variant="outline"
-                size="icon"
-                className="size-8 shrink-0 rounded-lg sm:size-9"
-                title="Pulihkan ke daftar utama"
-                aria-label={`Pulihkan ${access.program.name}`}
-                onClick={() => onRestore(access.id)}
-              >
-                <RotateCcw className="size-3.5 sm:size-4" />
-              </Button>
-            ) : (
-              <Button
-                variant="outline"
-                size="icon"
-                className="size-8 shrink-0 rounded-lg text-muted-foreground hover:text-foreground sm:size-9"
-                title="Arsipkan program"
-                aria-label={`Arsipkan ${access.program.name}`}
-                onClick={() => onArchive(access.id)}
-              >
-                <Archive className="size-3.5 sm:size-4" />
-              </Button>
-            )}
-          </div>
+          {(access.program.category_type || visibleTags.length > 0) && (
+            <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-1">
+              {access.program.category_type && (
+                <Badge variant="outline" className="px-2 py-0.5 text-[10px] font-medium">
+                  {access.program.category_type}
+                </Badge>
+              )}
+              {visibleTags.map((tag) => (
+                <Badge
+                  key={tag.code}
+                  variant="secondary"
+                  className="px-2 py-0.5 text-[10px] font-normal"
+                >
+                  {tag.name}
+                </Badge>
+              ))}
+              {extraTagCount > 0 && (
+                <span className="text-[10px] font-medium text-muted-foreground">
+                  +{extraTagCount}
+                </span>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
     </motion.article>
@@ -286,7 +314,7 @@ function AccessCard({
 }
 
 export default function WorkspacePage() {
-  const { isAuthenticated } = useAuthStore();
+  const { isAuthenticated, user } = useAuthStore();
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('programs');
 
   // All enrollments (active + archived) & indexed tags from API
@@ -616,18 +644,26 @@ export default function WorkspacePage() {
     }
   };
 
+  const isMentorRole = Boolean(
+    user?.roles?.some((r) => ['mentor', 'mentor_utama', 'mentor_harian'].includes(r))
+  );
+
   const headerEyebrow =
     activeTab === 'programs'
       ? 'My Programs'
       : activeTab === 'schedule'
-        ? 'Schedule'
+        ? isMentorRole
+          ? 'Schedule · Mentor'
+          : 'Schedule · Student'
         : 'Materials';
 
   const headerDescription =
     activeTab === 'programs'
       ? 'Semua program belajar, jadwal tatap muka, dan asesmen CBT Anda dalam satu antarmuka terstruktur.'
       : activeTab === 'schedule'
-        ? 'Jadwal sesi, presensi kelas real-time, serta rekap honor mengajar digital.'
+        ? isMentorRole
+          ? 'Kalender jadwal mengajar, presensi kelas real-time, catatan mandiri, serta rekap honor mengajar digital.'
+          : 'Kalender jadwal belajar lintas program yang Anda ikuti lengkap dengan filter warna per program dan catatan to-do pribadi. Pengaturan jadwal bersama mentor dilakukan di dalam My Programs → Detail Program.'
         : 'Kumpulan seluruh modul dan materi belajar terbit dari program yang Anda ikuti.';
 
   const activeTagTone = activeTagObj
@@ -691,7 +727,14 @@ export default function WorkspacePage() {
 
         {activeTab === 'schedule' ? (
           <div className="mt-8">
-            <MentorWorkspaceView />
+            {isMentorRole ? (
+              <MentorWorkspaceView />
+            ) : (
+              <ScheduleWorkspaceShell
+                role="student"
+                calendarNode={<ScheduleCalendarView mode="student" />}
+              />
+            )}
           </div>
         ) : activeTab === 'materials' ? (
           <div className="mt-8">
@@ -896,17 +939,17 @@ export default function WorkspacePage() {
             )}
 
             {loading && activeAccesses.length === 0 && archivedAccesses.length === 0 ? (
-              <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:gap-5">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-5">
                 {[1, 2, 3, 4, 5, 6].map((item) => (
                   <div
                     key={item}
-                    className="aspect-[4/5] animate-pulse rounded-2xl bg-zinc-100 dark:bg-zinc-900"
+                    className="h-64 animate-pulse rounded-2xl bg-zinc-100 dark:bg-zinc-900"
                   />
                 ))}
               </div>
             ) : paginatedAccesses.length > 0 ? (
               view === 'grid' ? (
-                <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:gap-5">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-5">
                   {paginatedAccesses.map((access) => (
                     <AccessCard
                       key={access.id}

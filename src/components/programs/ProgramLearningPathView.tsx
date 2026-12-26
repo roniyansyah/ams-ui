@@ -348,9 +348,13 @@ export function ProgramLearningPathView<T extends LearningPathComponentLike>({
   );
 
   const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
+  const [dockExpandedKeys, setDockExpandedKeys] = useState<string[]>([]);
   const [activePathKey, setActivePathKey] = useState<string>('');
+  const [highlightedComponentKey, setHighlightedComponentKey] = useState<string | null>(null);
   const [dockOpen, setDockOpen] = useState(false);
   const pathRefs = useRef<Record<string, HTMLElement | null>>({});
+  const componentRefs = useRef<Record<string, HTMLElement | null>>({});
+  const highlightTimerRef = useRef<number | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
 
   // Close mobile/tablet floating dock on outside click or Escape
@@ -409,10 +413,54 @@ export function ProgramLearningPathView<T extends LearningPathComponentLike>({
     return () => window.removeEventListener('scroll', handleScroll);
   }, [learningPaths]);
 
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Auto-expand active path inside mobile dock when opened
+  useEffect(() => {
+    if (dockOpen && activePathKey) {
+      setDockExpandedKeys((prev) =>
+        prev.includes(activePathKey) ? prev : [...prev, activePathKey]
+      );
+    }
+  }, [dockOpen, activePathKey]);
+
   const togglePath = (key: string) => {
     setExpandedKeys((prev) =>
       prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
     );
+  };
+
+  const toggleDockPath = (key: string) => {
+    setDockExpandedKeys((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
+    );
+  };
+
+  const getComponentDomKey = (pathKey: string, component: T, idx: number) =>
+    `${pathKey}::${component.id ?? `${component.code}-${idx}`}`;
+
+  const jumpToComponent = (path: LearningPathGroup<T>, component: T, idx: number) => {
+    const domKey = getComponentDomKey(path.key, component, idx);
+    setActivePathKey(path.key);
+    setDockOpen(false);
+    setExpandedKeys((prev) => (prev.includes(path.key) ? prev : [...prev, path.key]));
+    setHighlightedComponentKey(domKey);
+    if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedComponentKey(null);
+    }, 1800);
+    window.setTimeout(() => {
+      const el = componentRefs.current[domKey];
+      if (!el) return;
+      const top = el.getBoundingClientRect().top + window.scrollY - 96;
+      window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    }, 140);
   };
 
   const allExpanded =
@@ -675,10 +723,19 @@ export function ProgramLearningPathView<T extends LearningPathComponentLike>({
                             lockState
                           );
 
+                          const domKey = getComponentDomKey(path.key, component, idx);
+                          const isHighlighted = highlightedComponentKey === domKey;
+
                           return (
                             <li
                               key={component.id ?? `${component.code}-${idx}`}
-                              className="px-4 py-3.5 sm:px-5"
+                              id={`lp-comp-${component.id ?? `${path.order}-${component.code}-${idx}`}`}
+                              ref={(el) => {
+                                componentRefs.current[domKey] = el;
+                              }}
+                              className={`scroll-mt-28 px-4 py-3.5 transition-colors duration-300 sm:px-5 ${
+                                isHighlighted ? 'bg-primary/8 ring-2 ring-inset ring-primary/35' : ''
+                              }`}
                             >
                               <div
                                 className={`flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between ${
@@ -847,9 +904,10 @@ export function ProgramLearningPathView<T extends LearningPathComponentLike>({
                   <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                     Learning Path
                   </p>
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     {learningPaths.map((path, idx) => {
                       const isActive = activePathKey === path.key;
+                      const isDockExpanded = dockExpandedKeys.includes(path.key);
                       const StatusIcon = path.allLocked
                         ? Lock
                         : path.allUnlocked
@@ -857,47 +915,119 @@ export function ProgramLearningPathView<T extends LearningPathComponentLike>({
                           : Lock;
                       const shortTitle = path.title.replace(/^Learning Path\s*\d+\s*·\s*/i, '');
                       return (
-                        <button
+                        <div
                           key={`mobile-lp-${path.key}`}
-                          type="button"
-                          onClick={() => jumpToPath(path)}
-                          className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                          className={`overflow-hidden rounded-xl border transition-colors ${
                             isActive
-                              ? 'bg-primary/10 text-foreground ring-1 ring-primary/25'
-                              : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                              ? 'border-primary/30 bg-primary/5'
+                              : 'border-border/60 bg-background/50'
                           }`}
                         >
-                          <span
-                            className={`flex size-6 shrink-0 items-center justify-center rounded-lg text-[11px] font-semibold tabular-nums ${
-                              isActive
-                                ? 'bg-primary text-primary-foreground'
-                                : 'bg-muted text-muted-foreground'
-                            }`}
+                          <button
+                            type="button"
+                            onClick={() => toggleDockPath(path.key)}
+                            aria-expanded={isDockExpanded}
+                            className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/60"
                           >
-                            {idx + 1}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p
-                              className={`truncate text-xs ${
-                                isActive ? 'font-semibold text-foreground' : 'font-medium'
+                            <span
+                              className={`flex size-6 shrink-0 items-center justify-center rounded-lg text-[11px] font-semibold tabular-nums ${
+                                isActive
+                                  ? 'bg-primary text-primary-foreground'
+                                  : 'bg-muted text-muted-foreground'
                               }`}
                             >
-                              {shortTitle}
-                            </p>
-                            <p className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground tabular-nums">
-                              <StatusIcon
-                                className={`size-3 shrink-0 ${
-                                  path.allUnlocked
-                                    ? 'text-emerald-600 dark:text-emerald-400'
-                                    : 'text-amber-600/80 dark:text-amber-400/80'
+                              {idx + 1}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p
+                                className={`truncate text-xs ${
+                                  isActive ? 'font-semibold text-foreground' : 'font-medium'
                                 }`}
-                              />
-                              <span>
-                                {path.unlockedCount}/{path.items.length} terbuka
-                              </span>
-                            </p>
-                          </div>
-                        </button>
+                              >
+                                {shortTitle}
+                              </p>
+                              <p className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground tabular-nums">
+                                <StatusIcon
+                                  className={`size-3 shrink-0 ${
+                                    path.allUnlocked
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : 'text-amber-600/80 dark:text-amber-400/80'
+                                  }`}
+                                />
+                                <span>
+                                  {path.unlockedCount}/{path.items.length} terbuka
+                                </span>
+                              </p>
+                            </div>
+                            <ChevronDown
+                              className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 ${
+                                isDockExpanded ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </button>
+
+                          <AnimatePresence initial={false}>
+                            {isDockExpanded && (
+                              <motion.div
+                                initial={{ height: 0, opacity: 0 }}
+                                animate={{ height: 'auto', opacity: 1 }}
+                                exit={{ height: 0, opacity: 0 }}
+                                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                                className="overflow-hidden border-t border-border/60 bg-card/80"
+                              >
+                                <ul className="divide-y divide-border/50 p-1.5">
+                                  {path.items.map((component, compIdx) => {
+                                    const CompIcon = getComponentIcon(component.icon, component.code);
+                                    const lockState = resolveComponentLockState(component, {
+                                      mode,
+                                      isFreeProgram,
+                                      accessStatus,
+                                      hasNextSession,
+                                      hasCertificate,
+                                    });
+                                    const CompLockIcon = lockState.locked ? Lock : LockOpen;
+                                    const compTitle = component.label?.trim() || component.name;
+                                    return (
+                                      <li
+                                        key={`dock-comp-${path.key}-${component.id ?? compIdx}`}
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => jumpToComponent(path, component, compIdx)}
+                                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-muted/70"
+                                        >
+                                          <CompIcon
+                                            className={`size-3.5 shrink-0 ${
+                                              lockState.locked
+                                                ? 'text-muted-foreground/70'
+                                                : 'text-primary'
+                                            }`}
+                                          />
+                                          <span
+                                            className={`min-w-0 flex-1 truncate text-[11px] ${
+                                              lockState.locked
+                                                ? 'text-muted-foreground'
+                                                : 'font-medium text-foreground'
+                                            }`}
+                                          >
+                                            {compTitle}
+                                          </span>
+                                          <CompLockIcon
+                                            className={`size-3 shrink-0 ${
+                                              lockState.locked
+                                                ? 'text-muted-foreground/60'
+                                                : 'text-emerald-600 dark:text-emerald-400'
+                                            }`}
+                                          />
+                                        </button>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </div>
                       );
                     })}
                   </div>

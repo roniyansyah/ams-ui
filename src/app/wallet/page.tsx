@@ -55,6 +55,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ViewToggle, type ViewMode } from '@/components/ui/view-toggle';
+import { MentorHonorSection } from '@/components/wallet/MentorHonorSection';
 import { apiClient } from '@/lib/api';
 import { getErrorMessage } from '@/lib/get-error-message';
 import {
@@ -1115,6 +1116,9 @@ export default function WalletPage() {
           </div>
         </nav>
       )}
+
+      {/* Mentor Honor Recap & Digital Payslip (moved from Workspace Schedule) */}
+      {isMentor && <MentorHonorSection />}
 
       {/* PIN Wallet Dialog */}
       <Dialog open={pinModalOpen} onOpenChange={setPinModalOpen}>

@@ -81,7 +81,7 @@ const TopBar = () => {
   const [activeMission, setActiveMission] = useState<{
     id: number;
     title: string;
-    category?: 'daily' | 'weekly' | 'milestone';
+    category?: 'daily' | 'weekly' | 'milestone' | 'special';
     progress: number;
     target: number;
     exp_reward: number;
@@ -161,8 +161,14 @@ const TopBar = () => {
       apiClient.missions.me(),
     ]).then(([walletRes, pointsRes, missionsRes]) => {
       if (!active) return;
-      if (walletRes.status === 'fulfilled' && walletRes.value?.data?.student_wallet) {
-        setWalletBalance(Number(walletRes.value.data.student_wallet.balance ?? 0));
+      if (walletRes.status === 'fulfilled' && walletRes.value?.data) {
+        const w = walletRes.value.data;
+        const unifiedBalance =
+          w.total_balance !== undefined
+            ? Number(w.total_balance)
+            : Number(w.student_wallet?.balance ?? 0) +
+              Number(w.mentor_wallet?.balance ?? 0);
+        setWalletBalance(Number.isFinite(unifiedBalance) ? unifiedBalance : 0);
       }
       if (pointsRes.status === 'fulfilled' && typeof pointsRes.value?.data?.balance === 'number') {
         setPointsBalance(pointsRes.value.data.balance);
@@ -595,7 +601,9 @@ const TopBar = () => {
                               ? 'Harian'
                               : activeMission.category === 'weekly'
                                 ? 'Mingguan'
-                                : 'Milestone'}
+                                : activeMission.category === 'special'
+                                  ? 'Quest Khusus'
+                                  : 'Milestone'}
                           </span>
                         )}
                       </span>

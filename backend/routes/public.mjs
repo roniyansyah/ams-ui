@@ -1,6 +1,15 @@
 import express from 'express';
 import { fail, hashSecret, ok, userHasPermission, userIsSuperAdmin } from '../auth.mjs';
-import { computeRankInfo, ensureExpAccount, ensurePointAccount, ensureWalletsForUser, hydrateProgram, nextId } from '../db.mjs';
+import {
+  computeRankInfo,
+  ensureExpAccount,
+  ensurePointAccount,
+  ensureStudyStreak,
+  ensureWalletsForUser,
+  hydrateProgram,
+  nextId,
+  recordAchievementLog,
+} from '../db.mjs';
 
 function buildMenuTree(items) {
   const map = new Map();
@@ -280,13 +289,20 @@ export function createPublicRouter(db, auth) {
     return ok(res, { has_pin: true }, 'PIN Poin berhasil disimpan');
   });
 
-  // Helper to hydrate user missions with live progress & claim state
+  // Helper to hydrate user missions with live progress, streak, badges & claim state
   const buildUserMissionsPayload = (userId) => {
     const expAcc = ensureExpAccount(db, userId);
+    const streak = ensureStudyStreak(db, userId);
+    const todayIso = new Date().toISOString().slice(0, 10);
     const claims = Array.isArray(db.userMissionClaims)
       ? db.userMissionClaims.filter((c) => c.user_id === userId)
       : [];
     const claimedIds = new Set(claims.map((c) => c.mission_id));
+    const userBadgeRows = Array.isArray(db.userBadges)
+      ? db.userBadges.filter((b) => b.user_id === userId)
+      : [];
+    const badgeUnlockMap = new Map(userBadgeRows.map((b) => [b.badge_id, b]));
+    const badgeCatalog = Array.isArray(db.badges) ? db.badges : [];
 
     const userOrdersCount = (db.storeOrders || []).filter((o) => o.user_id === userId).length;
     const missionsList = (db.missions || []).map((m) => {
@@ -294,10 +310,14 @@ export function createPublicRouter(db, auth) {
       if (m.id === 4) {
         progress = Math.max(progress, userOrdersCount > 0 ? 1 : 0);
       }
+      if (m.id === 8) {
+        progress = Math.max(progress, streak.best_streak || 0);
+      }
       const clampedProgress = Math.min(m.target, progress);
       const isClaimed = claimedIds.has(m.id);
       const isCompleted = clampedProgress >= m.target;
       const canClaim = isCompleted && !isClaimed;
+      const linkedBadge = m.badge_id ? badgeCatalog.find((b) => b.id === m.badge_id) || null : null;
       return {
         id: m.id,
         title: m.title,
@@ -305,6 +325,17 @@ export function createPublicRouter(db, auth) {
         category: m.category,
         exp_reward: m.exp_reward,
         point_reward: m.point_reward || 0,
+        badge_id: m.badge_id || null,
+        badge: linkedBadge
+          ? {
+              id: linkedBadge.id,
+              badge_key: linkedBadge.badge_key,
+              title: linkedBadge.title,
+              icon: linkedBadge.icon,
+              accent_color: linkedBadge.accent_color,
+              rarity: linkedBadge.rarity,
+            }
+          : null,
         target: m.target,
         progress: clampedProgress,
         is_completed: isCompleted,
@@ -312,6 +343,28 @@ export function createPublicRouter(db, auth) {
         can_claim: canClaim,
         cta_label: m.cta_label,
         cta_href: m.cta_href,
+      };
+    });
+
+    const badgesList = badgeCatalog.map((b) => {
+      const unlockRow = badgeUnlockMap.get(b.id) || null;
+      const linkedMission = missionsList.find((m) => m.id === b.mission_id) || null;
+      return {
+        id: b.id,
+        badge_key: b.badge_key,
+        title: b.title,
+        description: b.description,
+        category: b.category,
+        icon: b.icon,
+        accent_color: b.accent_color,
+        rarity: b.rarity,
+        mission_id: b.mission_id || null,
+        mission_title: linkedMission?.title || null,
+        mission_can_claim: Boolean(linkedMission?.can_claim),
+        progress: linkedMission?.progress ?? 0,
+        target: linkedMission?.target ?? 1,
+        unlocked: Boolean(unlockRow),
+        unlocked_at: unlockRow?.unlocked_at || null,
       };
     });
 
@@ -328,6 +381,16 @@ export function createPublicRouter(db, auth) {
       next_rank: rankInfo.next_rank,
       rank_progress_pct: rankInfo.rank_progress_pct,
       ranks: [...(db.rankTiers || [])].sort((a, b) => a.min_exp - b.min_exp),
+      streak: {
+        current_streak: streak.current_streak || 0,
+        best_streak: streak.best_streak || 0,
+        last_study_date: streak.last_study_date || null,
+        total_study_days: streak.total_study_days || 0,
+        checked_in_today: streak.last_study_date === todayIso,
+      },
+      badges: badgesList,
+      badges_unlocked_count: badgesList.filter((b) => b.unlocked).length,
+      badges_total_count: badgesList.length,
       active_mission: activeMission,
       missions: missionsList,
       claimed_count: missionsList.filter((m) => m.is_claimed).length,
@@ -335,9 +398,146 @@ export function createPublicRouter(db, auth) {
     };
   };
 
+  const buildLeaderboardEntry = (user) => {
+    const expAcc = ensureExpAccount(db, user.id);
+    const pointAcc = ensurePointAccount(db, user.id);
+    const streak = ensureStudyStreak(db, user.id);
+    const rankInfo = computeRankInfo(db, expAcc.exp);
+    const branch = (db.branches || []).find((b) => b.id === user.branch_id) || null;
+    const missionsCompleted = (db.userMissionClaims || []).filter((c) => c.user_id === user.id).length;
+    const badgesCount = (db.userBadges || []).filter((b) => b.user_id === user.id).length;
+    const certificatesCount = (db.certificates || []).filter(
+      (c) => c.user_id === user.id && c.status === 'issued' && !c.revoked_at
+    ).length;
+
+    return {
+      user_id: user.id,
+      name: user.name,
+      avatar_url: user.avatar_url || null,
+      branch_id: user.branch_id || null,
+      branch_name: branch?.name || 'Nasional',
+      exp: expAcc.exp,
+      points_earned: pointAcc.total_earned,
+      points_balance: pointAcc.balance,
+      rank_key: rankInfo.current_rank.key,
+      rank_title: rankInfo.current_rank.title,
+      missions_completed: missionsCompleted,
+      badges_count: badgesCount,
+      certificates_count: certificatesCount,
+      best_streak: streak.best_streak || 0,
+      current_streak: streak.current_streak || 0,
+    };
+  };
+
+  const getSortedStudentLeaderboard = () => {
+    const candidateUsers = (db.users || []).filter((u) => {
+      const roles = Array.isArray(u.roles) ? u.roles : [];
+      return roles.includes('student') || roles.includes('member');
+    });
+    return candidateUsers
+      .map((u) => buildLeaderboardEntry(u))
+      .sort((a, b) => {
+        if (b.exp !== a.exp) return b.exp - a.exp;
+        if (b.points_earned !== a.points_earned) return b.points_earned - a.points_earned;
+        return b.badges_count - a.badges_count;
+      })
+      .map((item, idx) => ({ ...item, position: idx + 1 }));
+  };
+
+  const hydrateAchievementLogs = (limit = 20, branchId = null) => {
+    const list = Array.isArray(db.achievementLogs) ? db.achievementLogs : [];
+    const hydrated = list
+      .map((entry) => {
+        const user = (db.users || []).find((u) => u.id === entry.user_id);
+        const branch = user ? (db.branches || []).find((b) => b.id === user.branch_id) : null;
+        const expAcc = user ? ensureExpAccount(db, user.id) : { exp: 0 };
+        const rankInfo = computeRankInfo(db, expAcc.exp);
+        return {
+          ...entry,
+          user_name: user?.name || `Siswa #${entry.user_id}`,
+          avatar_url: user?.avatar_url || null,
+          branch_id: user?.branch_id || null,
+          branch_name: branch?.name || 'Nasional',
+          rank_title: rankInfo.current_rank.title,
+          rank_key: rankInfo.current_rank.key,
+        };
+      })
+      .filter((entry) => (branchId ? entry.branch_id === Number(branchId) : true))
+      .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+    return hydrated.slice(0, limit);
+  };
+
   // GET /missions/me
   router.get('/missions/me', auth.requireAuth, (req, res) => {
-    return ok(res, buildUserMissionsPayload(req.user.id), 'Data misi, EXP, dan rank berhasil dimuat');
+    return ok(res, buildUserMissionsPayload(req.user.id), 'Data misi, EXP, streak, lencana, dan rank berhasil dimuat');
+  });
+
+  // POST /missions/streak/check-in
+  router.post('/missions/streak/check-in', auth.requireAuth, (req, res) => {
+    const streak = ensureStudyStreak(db, req.user.id);
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (streak.last_study_date === todayIso) {
+      return fail(res, 'Check-in belajar hari ini sudah tercatat.', 400);
+    }
+
+    const yesterdayDate = new Date();
+    yesterdayDate.setUTCDate(yesterdayDate.getUTCDate() - 1);
+    const yesterdayIso = yesterdayDate.toISOString().slice(0, 10);
+
+    streak.current_streak = streak.last_study_date === yesterdayIso ? (streak.current_streak || 0) + 1 : 1;
+    streak.best_streak = Math.max(streak.best_streak || 0, streak.current_streak);
+    streak.last_study_date = todayIso;
+    streak.total_study_days = (streak.total_study_days || 0) + 1;
+
+    const prevPayload = buildUserMissionsPayload(req.user.id);
+    const prevRank = prevPayload.current_rank;
+    const bonusExp = 20;
+    const expAcc = ensureExpAccount(db, req.user.id);
+    expAcc.exp += bonusExp;
+
+    const isMilestone = [7, 14, 30, 60, 100].includes(streak.current_streak);
+    recordAchievementLog(db, {
+      user_id: req.user.id,
+      event_type: isMilestone ? 'streak_milestone' : 'mission_completed',
+      title: isMilestone
+        ? `Mencapai Rekor ${streak.current_streak}-Day Study Streak`
+        : `Check-in Belajar Hari ke-${streak.current_streak}`,
+      description: isMilestone
+        ? `Konsisten belajar ${streak.current_streak} hari berturut-turut.`
+        : 'Melanjutkan konsistensi belajar harian di Arkanin.',
+      exp_delta: bonusExp,
+      point_delta: 0,
+      reference_type: 'streak',
+      reference_id: streak.current_streak,
+    });
+
+    const updated = buildUserMissionsPayload(req.user.id);
+    const leveledUp = updated.current_rank.id !== prevRank.id;
+    if (leveledUp) {
+      recordAchievementLog(db, {
+        user_id: req.user.id,
+        event_type: 'rank_up',
+        title: `Naik ke Gelar Rank ${updated.current_rank.title}`,
+        description: `Melampaui ${updated.current_rank.min_exp.toLocaleString('id-ID')} EXP dari bonus Study Streak.`,
+        exp_delta: 0,
+        point_delta: 0,
+        reference_type: 'rank',
+        reference_id: updated.current_rank.id,
+      });
+    }
+
+    return ok(
+      res,
+      {
+        ...updated,
+        bonus_exp: bonusExp,
+        leveled_up: leveledUp,
+        previous_rank: prevRank,
+      },
+      leveledUp
+        ? `Check-in berhasil (+${bonusExp} EXP) & naik ke Rank ${updated.current_rank.title}!`
+        : `Check-in belajar hari ke-${streak.current_streak} tercatat (+${bonusExp} EXP)!`
+    );
   });
 
   // POST /missions/:id/claim
@@ -353,11 +553,12 @@ export function createPublicRouter(db, auth) {
     const expAcc = ensureExpAccount(db, req.user.id);
     expAcc.exp += Number(targetMission.exp_reward || 0);
 
+    const nowIso = new Date().toISOString();
     if (!Array.isArray(db.userMissionClaims)) db.userMissionClaims = [];
     db.userMissionClaims.push({
       user_id: req.user.id,
       mission_id: missionId,
-      claimed_at: new Date().toISOString(),
+      claimed_at: nowIso,
     });
 
     if (targetMission.point_reward > 0) {
@@ -372,23 +573,198 @@ export function createPublicRouter(db, auth) {
         balance_after: pointAcc.balance,
         source_type: 'mission_reward',
         description: `Reward misi: ${targetMission.title}`,
-        created_at: new Date().toISOString(),
+        created_at: nowIso,
+      });
+    }
+
+    let unlockedBadge = null;
+    if (targetMission.badge_id) {
+      if (!Array.isArray(db.userBadges)) db.userBadges = [];
+      const alreadyOwned = db.userBadges.some(
+        (b) => b.user_id === req.user.id && b.badge_id === targetMission.badge_id
+      );
+      if (!alreadyOwned) {
+        const badgeMeta = (db.badges || []).find((b) => b.id === targetMission.badge_id);
+        if (badgeMeta) {
+          db.userBadges.push({
+            id: nextId(db.userBadges),
+            user_id: req.user.id,
+            badge_id: badgeMeta.id,
+            mission_id: missionId,
+            unlocked_at: nowIso,
+          });
+          unlockedBadge = badgeMeta;
+          recordAchievementLog(db, {
+            user_id: req.user.id,
+            event_type: 'badge_unlocked',
+            title: `Membuka lencana ${badgeMeta.title}`,
+            description: `Hadiah dari misi khusus: ${targetMission.title}.`,
+            exp_delta: targetMission.exp_reward,
+            point_delta: targetMission.point_reward || 0,
+            reference_type: 'badge',
+            reference_id: badgeMeta.id,
+            created_at: nowIso,
+          });
+        }
+      }
+    }
+
+    if (!unlockedBadge) {
+      recordAchievementLog(db, {
+        user_id: req.user.id,
+        event_type: 'mission_completed',
+        title: `Menyelesaikan misi ${targetMission.title}`,
+        description: `Meraih +${targetMission.exp_reward} EXP${targetMission.point_reward > 0 ? ` dan +${targetMission.point_reward} Poin` : ''}.`,
+        exp_delta: targetMission.exp_reward,
+        point_delta: targetMission.point_reward || 0,
+        reference_type: 'mission',
+        reference_id: missionId,
+        created_at: nowIso,
       });
     }
 
     const updated = buildUserMissionsPayload(req.user.id);
     const leveledUp = updated.current_rank.id !== prevRank.id;
+    if (leveledUp) {
+      recordAchievementLog(db, {
+        user_id: req.user.id,
+        event_type: 'rank_up',
+        title: `Naik ke Gelar Rank ${updated.current_rank.title}`,
+        description: `Melampaui ${updated.current_rank.min_exp.toLocaleString('id-ID')} EXP setelah klaim misi.`,
+        exp_delta: 0,
+        point_delta: 0,
+        reference_type: 'rank',
+        reference_id: updated.current_rank.id,
+      });
+    }
+
     return ok(
       res,
       {
         ...updated,
         claimed_mission: updated.missions.find((m) => m.id === missionId),
+        unlocked_badge: unlockedBadge,
         leveled_up: leveledUp,
         previous_rank: prevRank,
       },
       leveledUp
         ? `Selamat! Anda naik ke Rank ${updated.current_rank.title}!`
-        : `Reward +${targetMission.exp_reward} EXP berhasil diklaim`
+        : unlockedBadge
+          ? `Lencana "${unlockedBadge.title}" terbuka (+${targetMission.exp_reward} EXP)!`
+          : `Reward +${targetMission.exp_reward} EXP berhasil diklaim`
+    );
+  });
+
+  // GET /achievements/leaderboard (public leaderboard + achievement logs)
+  router.get('/achievements/leaderboard', auth.optionalAuth, (req, res) => {
+    const scope = String(req.query.scope || 'global');
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit || 20)));
+    const allSorted = getSortedStudentLeaderboard();
+    const userBranchId = req.user?.branch_id || null;
+    const filtered =
+      scope === 'branch' && userBranchId
+        ? allSorted
+            .filter((item) => item.branch_id === userBranchId)
+            .map((item, idx) => ({ ...item, position: idx + 1 }))
+        : allSorted;
+
+    return ok(
+      res,
+      {
+        scope: scope === 'branch' && userBranchId ? 'branch' : 'global',
+        branch_id: userBranchId,
+        leaderboard: filtered.slice(0, limit),
+        logs: hydrateAchievementLogs(15, scope === 'branch' && userBranchId ? userBranchId : null),
+      },
+      'Leaderboard & log pencapaian siswa berhasil dimuat'
+    );
+  });
+
+  // GET /achievements/summary (unified stats, ranks, certificates & leaderboard position)
+  router.get('/achievements/summary', auth.optionalAuth, (req, res) => {
+    const globalBoard = getSortedStudentLeaderboard();
+    const recentLogs = hydrateAchievementLogs(15, null);
+    const totalMissions = (db.missions || []).length;
+    const totalBadges = (db.badges || []).length;
+    const totalIssuedCertificates = (db.certificates || []).filter(
+      (c) => c.status === 'issued' && !c.revoked_at
+    ).length;
+
+    if (!req.user) {
+      return ok(
+        res,
+        {
+          authenticated: false,
+          stats: null,
+          platform_totals: {
+            total_students: globalBoard.length,
+            total_missions: totalMissions,
+            total_badges: totalBadges,
+            total_issued_certificates: totalIssuedCertificates,
+          },
+          ranks: [...(db.rankTiers || [])].sort((a, b) => a.min_exp - b.min_exp),
+          my_certificates: [],
+          leaderboard: globalBoard.slice(0, 20),
+          logs: recentLogs,
+        },
+        'Ringkasan pencapaian publik berhasil dimuat'
+      );
+    }
+
+    const expAcc = ensureExpAccount(db, req.user.id);
+    const pointAcc = ensurePointAccount(db, req.user.id);
+    const streak = ensureStudyStreak(db, req.user.id);
+    const rankInfo = computeRankInfo(db, expAcc.exp);
+    const missionsCompleted = (db.userMissionClaims || []).filter((c) => c.user_id === req.user.id).length;
+    const badgesUnlocked = (db.userBadges || []).filter((b) => b.user_id === req.user.id).length;
+    const myCerts = (db.certificates || []).filter((c) => c.user_id === req.user.id);
+    const issuedCertCount = myCerts.filter((c) => c.status === 'issued' && !c.revoked_at).length;
+
+    const globalEntry = globalBoard.find((item) => item.user_id === req.user.id) || null;
+    const branchBoard = req.user.branch_id
+      ? globalBoard.filter((item) => item.branch_id === req.user.branch_id)
+      : globalBoard;
+    const branchIdx = branchBoard.findIndex((item) => item.user_id === req.user.id);
+    const branch = (db.branches || []).find((b) => b.id === req.user.branch_id) || null;
+
+    return ok(
+      res,
+      {
+        authenticated: true,
+        stats: {
+          exp: expAcc.exp,
+          current_rank: rankInfo.current_rank,
+          next_rank: rankInfo.next_rank,
+          rank_progress_pct: rankInfo.rank_progress_pct,
+          missions_completed: missionsCompleted,
+          missions_total: totalMissions,
+          badges_unlocked: badgesUnlocked,
+          badges_total: totalBadges,
+          certificates_count: issuedCertCount,
+          certificates_total: myCerts.length,
+          current_streak: streak.current_streak || 0,
+          best_streak: streak.best_streak || 0,
+          total_study_days: streak.total_study_days || 0,
+          points_earned: pointAcc.total_earned,
+          points_balance: pointAcc.balance,
+          leaderboard_rank_global: globalEntry?.position || null,
+          leaderboard_rank_branch: branchIdx >= 0 ? branchIdx + 1 : null,
+          total_students_global: globalBoard.length,
+          total_students_branch: branchBoard.length,
+          branch_name: branch?.name || 'Nasional',
+        },
+        platform_totals: {
+          total_students: globalBoard.length,
+          total_missions: totalMissions,
+          total_badges: totalBadges,
+          total_issued_certificates: totalIssuedCertificates,
+        },
+        ranks: [...(db.rankTiers || [])].sort((a, b) => a.min_exp - b.min_exp),
+        my_certificates: myCerts,
+        leaderboard: globalBoard.slice(0, 20),
+        logs: recentLogs,
+      },
+      'Ringkasan pencapaian berhasil dimuat'
     );
   });
 

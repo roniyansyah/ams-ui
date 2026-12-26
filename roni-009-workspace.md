@@ -92,4 +92,13 @@ Dokumentasi ini mencatat seluruh perubahan pada halaman **`/workspace`**, melipu
   - **Mobile (`< md`)**: tampilan horizontal ringkas (thumbnail cover + judul + tag + deskripsi + **`Detail Program`** + ikon **Arsipkan/Pulihkan**).
 - **Klarifikasi Tab `Schedule`**: Tab **`Schedule`** di `/workspace` (`MentorWorkspaceView.tsx`) saat ini menampilkan **jadwal mengajar & honor mentor (A-Teams)** (`GET /api/v1/mentor/schedules` & `session-logs`), **bukan** jadwal sesi kelas siswa. Jadwal kelas siswa tetap berada di dalam **`Detail Program`** (`/workspace/accesses/[accessId]#next-session`). Hal ini juga dicantumkan pada panel lipat **`Petunjuk Penggunaan My Programs`**.
 
+---
+
+## 6. Revisi Grid Mobile (1 Kartu/Baris) & Kartu Ultra-Minimalis
+
+- **Grid Responsif**: Diubah dari 2 kartu di mobile menjadi **`grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-5`** (**1 kartu per baris di mobile**, 2 kartu di tablet `sm`, dan 3 kartu di desktop `lg`) agar ukuran kartu nyaman dibaca di layar kecil.
+- **Tombol Ikon di Pojok Kiri Atas Cover**: Tombol teks `Detail Program` di bagian bawah kartu diganti menjadi tombol ikon **`TrendingUp`** (*grafik naik*) yang tersusun rapi berdampingan dengan tombol ikon **Arsipkan / Pulihkan** (`Archive` / `RotateCcw`) di **pojok kiri atas** cover program (dengan latar semi-transparan *blur*).
+- **Bagian Bawah Kartu Lebih Bersih**: Deskripsi singkat dan baris tombol bawah dihapus dari kartu Grid, sehingga bagian bawah kartu **hanya menampilkan judul program, kategori, dan tag terkait** (maks. 3 tag + indikator `+N`).
+
+
 
