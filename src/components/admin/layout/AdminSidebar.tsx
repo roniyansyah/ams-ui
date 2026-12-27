@@ -346,9 +346,11 @@ export function AdminSidebar() {
           variant="ghost"
           className={cn(
             'h-11 w-full justify-start gap-3 overflow-hidden px-3 md:h-9',
-            hasChildren
-              ? 'text-muted-foreground hover:text-foreground'
-              : 'text-foreground',
+            hasChildren && depth === 0
+              ? 'mt-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/85 hover:text-foreground'
+              : hasChildren
+                ? 'text-muted-foreground hover:text-foreground'
+                : 'text-foreground',
           )}
           style={{ paddingLeft: `${12 + depth * 16}px` }}
           aria-controls={hasChildren ? submenuId : undefined}
@@ -357,12 +359,12 @@ export function AdminSidebar() {
             hasChildren ? toggleParentMenu(menu.id) : openMenu(menu)
           )}
         >
-          <Icon className={cn('shrink-0', depth === 0 ? 'size-5' : 'size-4')} />
+          <Icon className={cn('shrink-0', hasChildren && depth === 0 ? 'size-3.5 opacity-75' : depth === 0 ? 'size-5' : 'size-4')} />
           <span className="min-w-0 flex-1 truncate text-left">{menu.name}</span>
           {hasChildren && (
             <ChevronRight
               className={cn(
-                'size-4 shrink-0 transition-transform duration-200',
+                'size-3.5 shrink-0 opacity-70 transition-transform duration-200',
                 isExpanded && 'rotate-90',
               )}
             />

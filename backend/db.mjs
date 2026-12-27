@@ -2682,74 +2682,98 @@ function createSeedDatabase() {
     { id: 2, program_id: 3, folder: 'modules/cpns', original_name: 'Ringkasan_TWK_Pancasila.pdf', mime_type: 'application/pdf', extension: 'pdf', size_bytes: 1824500, storage_disk: 'local', storage_path: 'modules/cpns/twk.pdf', url: '/api/v1/workspace/media-assets/2/download', download_url: '/api/v1/workspace/media-assets/2/download', view_url: '/api/v1/workspace/media-assets/2/download', created_by: 4, uploader_name: 'Dimas Pratama (Ops ASA)', created_at: daysFromNow(-8), updated_at: daysFromNow(-8), deleted_at: null },
   ];
 
-  // Menus matching AdminLayout.tsx ViewMap
+  // Menus matching AdminLayout.tsx ViewMap & requested 12-group hierarchy (roni-017-admin-menu.md)
   const menus = [
-    // Admin sidebar
+    // Root
     { id: 1, seed_key: 'admin.dashboard', name: 'Dashboard', icon: 'LayoutDashboard', url: 'admin://view/dashboard', layout: 'admin', section: 'sidebar', parent_id: null, order: 1, permission: 'view_dashboard_global|view_dashboard_branch|view_dashboard_finance|view_dashboard_learning' },
-    { id: 2, seed_key: 'admin.consolidation', name: 'Konsolidasi Cabang (AMS)', icon: 'Network', url: 'admin://view/consolidation', layout: 'admin', section: 'sidebar', parent_id: null, order: 2, permission: 'manage_global_settings' },
 
-    // Group: Akademik & Program
-    { id: 10, seed_key: 'admin.group.program', name: 'Program & Kurikulum', icon: 'Layers', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 10, permission: 'program.view|manage_learning_content' },
-    { id: 11, seed_key: 'admin.programs', name: 'Master Program', icon: 'BookOpen', url: 'admin://view/programs', layout: 'admin', section: 'sidebar', parent_id: 10, order: 1, permission: 'program.view' },
-    { id: 12, seed_key: 'admin.tags', name: 'Tag Program', icon: 'Tags', url: 'admin://view/tags', layout: 'admin', section: 'sidebar', parent_id: 10, order: 2, permission: 'program-tag.manage' },
-    { id: 13, seed_key: 'admin.components', name: 'Komponen Program', icon: 'Blocks', url: 'admin://view/components', layout: 'admin', section: 'sidebar', parent_id: 10, order: 3, permission: 'component-definition.view' },
-    { id: 14, seed_key: 'admin.program-content', name: 'Konten Komponen', icon: 'FileText', url: 'admin://view/program-content', layout: 'admin', section: 'sidebar', parent_id: 10, order: 4, permission: 'program-content.view' },
-    { id: 15, seed_key: 'admin.curriculum', name: 'Curriculum Builder', icon: 'FolderTree', url: 'admin://view/curriculum-builder', layout: 'admin', section: 'sidebar', parent_id: 10, order: 5, permission: 'manage_learning_content' },
-    { id: 16, seed_key: 'admin.media-library', name: 'Media Library', icon: 'HardDrive', url: 'admin://view/media-library', layout: 'admin', section: 'sidebar', parent_id: 10, order: 6, permission: 'media-asset.upload' },
-    { id: 17, seed_key: 'admin.enrollments', name: 'Enrollment & Cicilan', icon: 'UserCheck', url: 'admin://view/enrollments', layout: 'admin', section: 'sidebar', parent_id: 10, order: 7, permission: 'enrollment.view' },
+    // #Personal
+    { id: 10, seed_key: 'admin.group.personal', name: 'Personal', icon: 'Users', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 10, permission: 'manage_roles|manage_branches|manage_users_global|manage_users_branch|manage_students' },
+    { id: 11, seed_key: 'admin.roles', name: 'Role Permission', icon: 'ShieldCheck', url: 'admin://view/roles', layout: 'admin', section: 'sidebar', parent_id: 10, order: 1, permission: 'manage_roles' },
+    { id: 12, seed_key: 'admin.branches', name: 'Branch', icon: 'Building2', url: 'admin://view/branches', layout: 'admin', section: 'sidebar', parent_id: 10, order: 2, permission: 'manage_branches|manage_global_settings' },
+    { id: 13, seed_key: 'admin.users', name: 'User', icon: 'Users', url: 'admin://view/users', layout: 'admin', section: 'sidebar', parent_id: 10, order: 3, permission: 'manage_users_global|manage_users_branch' },
+    { id: 14, seed_key: 'admin.mentors', name: 'Mentor', icon: 'GraduationCap', url: 'admin://view/mentors', layout: 'admin', section: 'sidebar', parent_id: 10, order: 4, permission: 'manage_students' },
 
-    // Group: CBT & Asesmen
-    { id: 20, seed_key: 'admin.group.cbt', name: 'CBT & Asesmen', icon: 'FileQuestion', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 20, permission: 'manage_learning_content|manage_global_settings' },
-    { id: 21, seed_key: 'admin.contexts', name: 'Wacana / Konteks Soal', icon: 'Bookmark', url: 'admin://view/assessment-contexts', layout: 'admin', section: 'sidebar', parent_id: 20, order: 1, permission: 'manage_learning_content' },
-    { id: 22, seed_key: 'admin.questions', name: 'Bank Soal (5 Tipe)', icon: 'ClipboardCheck', url: 'admin://view/assessment-questions', layout: 'admin', section: 'sidebar', parent_id: 20, order: 2, permission: 'manage_learning_content' },
-    { id: 23, seed_key: 'admin.blueprints', name: 'Paket & Blueprint Ujian', icon: 'FileSpreadsheet', url: 'admin://view/component-assessments', layout: 'admin', section: 'sidebar', parent_id: 20, order: 3, permission: 'manage_learning_content' },
-    { id: 24, seed_key: 'admin.sessions', name: 'Sesi & Roster Ujian', icon: 'CalendarRange', url: 'admin://view/monitor-sessions', layout: 'admin', section: 'sidebar', parent_id: 20, order: 4, permission: 'manage_learning_content' },
-    { id: 25, seed_key: 'admin.proctoring', name: 'Live Proctoring', icon: 'ShieldAlert', url: 'admin://view/monitor-proctoring', layout: 'admin', section: 'sidebar', parent_id: 20, order: 5, permission: 'manage_learning_content' },
-    { id: 26, seed_key: 'admin.analysis', name: 'Analisis Butir Soal', icon: 'BarChart3', url: 'admin://view/monitor-analysis', layout: 'admin', section: 'sidebar', parent_id: 20, order: 6, permission: 'manage_learning_content' },
-    { id: 27, seed_key: 'admin.results', name: 'Hasil Asesmen', icon: 'PieChart', url: 'admin://view/monitor-assessment-results', layout: 'admin', section: 'sidebar', parent_id: 20, order: 7, permission: 'manage_learning_content' },
+    // #Landing Page
+    { id: 20, seed_key: 'admin.group.landing', name: 'Landing Page', icon: 'Globe', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 20, permission: 'manage_cms_content|manage_global_settings' },
+    { id: 21, seed_key: 'admin.cms-pages', name: 'Content Page', icon: 'FileText', url: 'admin://view/cms-pages', layout: 'admin', section: 'sidebar', parent_id: 20, order: 1, permission: 'manage_cms_content' },
+    { id: 22, seed_key: 'admin.landing-layout', name: 'Layout Page', icon: 'PanelsTopLeft', url: 'admin://view/landing-layout', layout: 'admin', section: 'sidebar', parent_id: 20, order: 2, permission: 'manage_cms_content|manage_global_settings' },
 
-    // Group: Jadwal & Mentor
-    { id: 30, seed_key: 'admin.group.schedule', name: 'Mentor & Jadwal', icon: 'Calendar', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 30, permission: 'manage_learning_content|manage_students' },
-    { id: 31, seed_key: 'admin.mentors', name: 'Data Mentor', icon: 'GraduationCap', url: 'admin://view/mentors', layout: 'admin', section: 'sidebar', parent_id: 30, order: 1, permission: 'manage_students' },
-    { id: 32, seed_key: 'admin.available-time', name: 'Ketersediaan Mentor', icon: 'Clock', url: 'admin://view/schedule-available-time', layout: 'admin', section: 'sidebar', parent_id: 30, order: 2, permission: 'schedule-available-time.view' },
-    { id: 39, seed_key: 'admin.booking-approvals', name: 'Persetujuan Booking', icon: 'CalendarCheck2', url: 'admin://view/booking-approvals', layout: 'admin', section: 'sidebar', parent_id: 30, order: 3, permission: 'manage_learning_content' },
-    { id: 33, seed_key: 'admin.physical-room', name: 'Ruang Kelas Cabang', icon: 'Building2', url: 'admin://view/schedule-physical-room', layout: 'admin', section: 'sidebar', parent_id: 30, order: 4, permission: 'manage_learning_content' },
-    { id: 34, seed_key: 'admin.component-schedules', name: 'Komponen Jadwal', icon: 'CalendarRange', url: 'admin://view/component-schedules', layout: 'admin', section: 'sidebar', parent_id: 30, order: 5, permission: 'component-schedule.manage' },
-    { id: 35, seed_key: 'admin.component-links', name: 'Tautan Eksternal', icon: 'ExternalLink', url: 'admin://view/component-links', layout: 'admin', section: 'sidebar', parent_id: 30, order: 6, permission: 'component-link.manage' },
-    { id: 36, seed_key: 'admin.schedule-evals', name: 'Evaluasi Sesi', icon: 'Star', url: 'admin://view/monitor-schedule-evaluations', layout: 'admin', section: 'sidebar', parent_id: 30, order: 7, permission: 'schedule-evaluation.view' },
-    { id: 37, seed_key: 'admin.cert-templates', name: 'Template Sertifikat', icon: 'Award', url: 'admin://view/component-certificates', layout: 'admin', section: 'sidebar', parent_id: 30, order: 8, permission: 'certificate-template.view' },
-    { id: 38, seed_key: 'admin.cert-validation', name: 'Validasi Sertifikat', icon: 'FileCheck2', url: 'admin://view/monitor-certificate-validation', layout: 'admin', section: 'sidebar', parent_id: 30, order: 9, permission: 'certificate-validation.view' },
+    // #Master Assessment
+    { id: 30, seed_key: 'admin.group.assessment', name: 'Master Assessment', icon: 'FileQuestion', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 30, permission: 'manage_learning_content|manage_global_settings' },
+    { id: 31, seed_key: 'admin.contexts', name: 'Context Bank', icon: 'Bookmark', url: 'admin://view/assessment-contexts', layout: 'admin', section: 'sidebar', parent_id: 30, order: 1, permission: 'manage_learning_content' },
+    { id: 32, seed_key: 'admin.questions', name: 'Question Bank', icon: 'ClipboardCheck', url: 'admin://view/assessment-questions', layout: 'admin', section: 'sidebar', parent_id: 30, order: 2, permission: 'manage_learning_content' },
 
-    // Group: Keuangan (ASD)
-    { id: 40, seed_key: 'admin.group.finance', name: 'Keuangan (ASD)', icon: 'CircleDollarSign', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 40, permission: 'view_finance_analytics' },
-    { id: 41, seed_key: 'admin.finance', name: 'Ringkasan Keuangan', icon: 'Activity', url: 'admin://view/finance', layout: 'admin', section: 'sidebar', parent_id: 40, order: 1, permission: 'view_finance_analytics' },
-    { id: 42, seed_key: 'admin.finance-orders', name: 'Pesanan Program', icon: 'ShoppingBag', url: 'admin://view/finance-orders', layout: 'admin', section: 'sidebar', parent_id: 40, order: 2, permission: 'finance-order.view' },
-    { id: 43, seed_key: 'admin.finance-invoices', name: 'Faktur / Invoice', icon: 'Receipt', url: 'admin://view/finance-invoices', layout: 'admin', section: 'sidebar', parent_id: 40, order: 3, permission: 'finance-invoice.view' },
-    { id: 44, seed_key: 'admin.finance-tx', name: 'Transaksi Kas', icon: 'ArrowLeftRight', url: 'admin://view/finance-transactions', layout: 'admin', section: 'sidebar', parent_id: 40, order: 4, permission: 'finance-transaction.view' },
-    { id: 45, seed_key: 'admin.finance-holds', name: 'Hold & Sengketa Saldo', icon: 'ShieldAlert', url: 'admin://view/finance-holds', layout: 'admin', section: 'sidebar', parent_id: 40, order: 5, permission: 'view_finance_analytics' },
-    { id: 46, seed_key: 'admin.finance-reports', name: 'Laporan Keuangan', icon: 'FileSpreadsheet', url: 'admin://view/finance-reports', layout: 'admin', section: 'sidebar', parent_id: 40, order: 6, permission: 'finance-report.view' },
+    // #Schedule
+    { id: 40, seed_key: 'admin.group.schedule', name: 'Schedule', icon: 'Calendar', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 40, permission: 'schedule-available-time.view|manage_learning_content|manage_global_settings' },
+    { id: 41, seed_key: 'admin.available-time', name: 'Available Time', icon: 'Clock', url: 'admin://view/schedule-available-time', layout: 'admin', section: 'sidebar', parent_id: 40, order: 1, permission: 'schedule-available-time.view' },
+    { id: 42, seed_key: 'admin.physical-room', name: 'Physical Room', icon: 'Building2', url: 'admin://view/schedule-physical-room', layout: 'admin', section: 'sidebar', parent_id: 40, order: 2, permission: 'manage_learning_content' },
 
-    // Group: Store & Reward
-    { id: 50, seed_key: 'admin.group.store', name: 'Store & Pengiriman', icon: 'ShoppingBag', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 50, permission: 'store-catalog.view|store-shipments.view' },
-    { id: 51, seed_key: 'admin.store-catalog', name: 'Katalog Produk Store', icon: 'Package', url: 'admin://view/store-catalog', layout: 'admin', section: 'sidebar', parent_id: 50, order: 1, permission: 'store-catalog.view' },
-    { id: 52, seed_key: 'admin.store-shipments', name: 'Pengiriman Pesanan', icon: 'Truck', url: 'admin://view/store-shipments', layout: 'admin', section: 'sidebar', parent_id: 50, order: 2, permission: 'store-shipments.view' },
+    // #Component
+    { id: 50, seed_key: 'admin.group.component', name: 'Component', icon: 'Blocks', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 50, permission: 'component-definition.view|media-asset.upload|manage_learning_content|certificate-template.view|component-schedule.manage|component-link.manage' },
+    { id: 51, seed_key: 'admin.media-library', name: 'Media Library', icon: 'HardDrive', url: 'admin://view/media-library', layout: 'admin', section: 'sidebar', parent_id: 50, order: 1, permission: 'media-asset.upload' },
+    { id: 52, seed_key: 'admin.blueprints', name: 'Assessment Blueprint', icon: 'FileSpreadsheet', url: 'admin://view/component-assessments', layout: 'admin', section: 'sidebar', parent_id: 50, order: 2, permission: 'manage_learning_content' },
+    { id: 53, seed_key: 'admin.cert-templates', name: 'Certificate', icon: 'Award', url: 'admin://view/component-certificates', layout: 'admin', section: 'sidebar', parent_id: 50, order: 3, permission: 'certificate-template.view' },
+    { id: 54, seed_key: 'admin.component-forums', name: 'Forum', icon: 'MessageSquare', url: 'admin://view/component-forums', layout: 'admin', section: 'sidebar', parent_id: 50, order: 4, permission: 'component-definition.view|manage_learning_content' },
+    { id: 55, seed_key: 'admin.component-participants', name: 'Participant', icon: 'Users', url: 'admin://view/component-participants', layout: 'admin', section: 'sidebar', parent_id: 50, order: 5, permission: 'component-definition.view|manage_learning_content' },
+    { id: 56, seed_key: 'admin.component-schedules', name: 'Schedule', icon: 'CalendarRange', url: 'admin://view/component-schedules', layout: 'admin', section: 'sidebar', parent_id: 50, order: 6, permission: 'component-schedule.manage' },
+    { id: 57, seed_key: 'admin.component-links', name: 'Link', icon: 'ExternalLink', url: 'admin://view/component-links', layout: 'admin', section: 'sidebar', parent_id: 50, order: 7, permission: 'component-link.manage' },
 
-    // Group: Sistem & CMS
-    { id: 60, seed_key: 'admin.group.system', name: 'Sistem & Akses', icon: 'Settings', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 60, permission: 'manage_users_global|manage_users_branch|manage_roles|manage_global_settings' },
-    { id: 61, seed_key: 'admin.users', name: 'Manajemen Pengguna', icon: 'Users', url: 'admin://view/users', layout: 'admin', section: 'sidebar', parent_id: 60, order: 1, permission: 'manage_users_global|manage_users_branch' },
-    { id: 62, seed_key: 'admin.roles', name: 'Role & Hak Akses', icon: 'ShieldCheck', url: 'admin://view/roles', layout: 'admin', section: 'sidebar', parent_id: 60, order: 2, permission: 'manage_roles' },
-    { id: 63, seed_key: 'admin.menus', name: 'Manajemen Menu', icon: 'Menu', url: 'admin://view/menus', layout: 'admin', section: 'sidebar', parent_id: 60, order: 3, permission: 'manage_menus' },
-    { id: 64, seed_key: 'admin.cms-posts', name: 'Artikel & Berita', icon: 'MessageSquare', url: 'admin://view/cms-posts', layout: 'admin', section: 'sidebar', parent_id: 60, order: 4, permission: 'manage_cms_content' },
-    { id: 65, seed_key: 'admin.cms-pages', name: 'Halaman Statis', icon: 'Globe', url: 'admin://view/cms-pages', layout: 'admin', section: 'sidebar', parent_id: 60, order: 5, permission: 'manage_cms_content' },
-    { id: 66, seed_key: 'admin.colorpalette', name: 'Palet Warna & Tema', icon: 'Palette', url: 'admin://view/colorpalette', layout: 'admin', section: 'sidebar', parent_id: 60, order: 6, permission: 'manage_global_settings' },
-    { id: 67, seed_key: 'admin.db-manager', name: 'Database Manager', icon: 'Database', url: 'admin://view/database-manager', layout: 'admin', section: 'sidebar', parent_id: 60, order: 7, permission: 'manage_global_settings' },
+    // #Workspace
+    { id: 60, seed_key: 'admin.group.workspace', name: 'Workspace', icon: 'Briefcase', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 60, permission: 'program-tag.manage|program.view|enrollment.view' },
+    { id: 61, seed_key: 'admin.tags', name: 'Tag', icon: 'Tags', url: 'admin://view/tags', layout: 'admin', section: 'sidebar', parent_id: 60, order: 1, permission: 'program-tag.manage' },
+    { id: 62, seed_key: 'admin.programs', name: 'Program', icon: 'BookOpen', url: 'admin://view/programs', layout: 'admin', section: 'sidebar', parent_id: 60, order: 2, permission: 'program.view' },
+    { id: 63, seed_key: 'admin.enrollments', name: 'Enrollment', icon: 'UserCheck', url: 'admin://view/enrollments', layout: 'admin', section: 'sidebar', parent_id: 60, order: 3, permission: 'enrollment.view' },
+
+    // #Monitor
+    { id: 70, seed_key: 'admin.group.monitor', name: 'Monitor', icon: 'Activity', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 70, permission: 'manage_learning_content|certificate-validation.view|schedule-evaluation.view' },
+    { id: 71, seed_key: 'admin.proctoring', name: 'Live Proctoring', icon: 'ShieldAlert', url: 'admin://view/monitor-proctoring', layout: 'admin', section: 'sidebar', parent_id: 70, order: 1, permission: 'manage_learning_content' },
+    { id: 72, seed_key: 'admin.sessions', name: 'Assessment Sessions', icon: 'CalendarRange', url: 'admin://view/monitor-sessions', layout: 'admin', section: 'sidebar', parent_id: 70, order: 2, permission: 'manage_learning_content' },
+    { id: 73, seed_key: 'admin.results', name: 'Assessment Result', icon: 'PieChart', url: 'admin://view/monitor-assessment-results', layout: 'admin', section: 'sidebar', parent_id: 70, order: 3, permission: 'manage_learning_content' },
+    { id: 74, seed_key: 'admin.analysis', name: 'Assessment Analysis', icon: 'BarChart3', url: 'admin://view/monitor-analysis', layout: 'admin', section: 'sidebar', parent_id: 70, order: 4, permission: 'manage_learning_content' },
+    { id: 75, seed_key: 'admin.cert-validation', name: 'Certificate Validation', icon: 'FileCheck2', url: 'admin://view/monitor-certificate-validation', layout: 'admin', section: 'sidebar', parent_id: 70, order: 5, permission: 'certificate-validation.view' },
+    { id: 76, seed_key: 'admin.schedule-evals', name: 'Schedule Evaluation', icon: 'Star', url: 'admin://view/monitor-schedule-evaluations', layout: 'admin', section: 'sidebar', parent_id: 70, order: 6, permission: 'schedule-evaluation.view' },
+
+    // #Materials
+    { id: 80, seed_key: 'admin.group.materials', name: 'Materials', icon: 'Layers', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 80, permission: 'manage_learning_content|manage_global_settings' },
+    { id: 81, seed_key: 'admin.materials-learning-topics', name: 'Learning Topic', icon: 'FolderTree', url: 'admin://view/materials-learning-topics', layout: 'admin', section: 'sidebar', parent_id: 80, order: 1, permission: 'manage_learning_content' },
+    { id: 82, seed_key: 'admin.materials-classification-support', name: 'Classification Support', icon: 'Layers', url: 'admin://view/materials-classification-support', layout: 'admin', section: 'sidebar', parent_id: 80, order: 2, permission: 'manage_learning_content' },
+    { id: 83, seed_key: 'admin.materials-topic-support', name: 'Support for Learning Topic', icon: 'LifeBuoy', url: 'admin://view/materials-topic-support', layout: 'admin', section: 'sidebar', parent_id: 80, order: 3, permission: 'manage_learning_content' },
+    { id: 84, seed_key: 'admin.materials-educational', name: 'Educational', icon: 'BookOpen', url: 'admin://view/materials-educational', layout: 'admin', section: 'sidebar', parent_id: 80, order: 4, permission: 'manage_learning_content' },
+
+    // #Finance
+    { id: 90, seed_key: 'admin.group.finance', name: 'Finance', icon: 'CircleDollarSign', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 90, permission: 'view_finance_analytics' },
+    { id: 91, seed_key: 'admin.finance-vouchers', name: 'Voucher', icon: 'Ticket', url: 'admin://view/finance-vouchers', layout: 'admin', section: 'sidebar', parent_id: 90, order: 1, permission: 'view_finance_analytics' },
+    { id: 92, seed_key: 'admin.finance-orders', name: 'Order', icon: 'ShoppingBag', url: 'admin://view/finance-orders', layout: 'admin', section: 'sidebar', parent_id: 90, order: 2, permission: 'finance-order.view' },
+    { id: 93, seed_key: 'admin.finance-invoices', name: 'Invoice', icon: 'Receipt', url: 'admin://view/finance-invoices', layout: 'admin', section: 'sidebar', parent_id: 90, order: 3, permission: 'finance-invoice.view' },
+    { id: 94, seed_key: 'admin.finance-tx', name: 'Transaction', icon: 'ArrowLeftRight', url: 'admin://view/finance-transactions', layout: 'admin', section: 'sidebar', parent_id: 90, order: 4, permission: 'finance-transaction.view' },
+    { id: 95, seed_key: 'admin.finance-holds', name: 'Hold Balances', icon: 'ShieldAlert', url: 'admin://view/finance-holds', layout: 'admin', section: 'sidebar', parent_id: 90, order: 5, permission: 'view_finance_analytics' },
+    { id: 96, seed_key: 'admin.finance-reports', name: 'Report', icon: 'FileSpreadsheet', url: 'admin://view/finance-reports', layout: 'admin', section: 'sidebar', parent_id: 90, order: 6, permission: 'finance-report.view' },
+
+    // #Store
+    { id: 100, seed_key: 'admin.group.store', name: 'Store', icon: 'ShoppingBag', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 100, permission: 'store-catalog.view|store-shipments.view' },
+    { id: 101, seed_key: 'admin.store-catalog', name: 'E-Catalog (Produk Fisik)', icon: 'Package', url: 'admin://view/store-catalog', layout: 'admin', section: 'sidebar', parent_id: 100, order: 1, permission: 'store-catalog.view' },
+    { id: 102, seed_key: 'admin.store-points', name: 'Point', icon: 'Coins', url: 'admin://view/store-points', layout: 'admin', section: 'sidebar', parent_id: 100, order: 2, permission: 'store-catalog.view|manage_global_settings' },
+    { id: 103, seed_key: 'admin.store-shipments', name: 'Shipment', icon: 'Truck', url: 'admin://view/store-shipments', layout: 'admin', section: 'sidebar', parent_id: 100, order: 3, permission: 'store-shipments.view' },
+
+    // #System
+    { id: 110, seed_key: 'admin.group.system', name: 'System', icon: 'Settings', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 110, permission: 'manage_menus|manage_global_settings' },
+    { id: 111, seed_key: 'admin.menus', name: 'Menu Management', icon: 'Menu', url: 'admin://view/menus', layout: 'admin', section: 'sidebar', parent_id: 110, order: 1, permission: 'manage_menus' },
+    { id: 112, seed_key: 'admin.colorpalette', name: 'Appearance (Color Palette)', icon: 'Palette', url: 'admin://view/colorpalette', layout: 'admin', section: 'sidebar', parent_id: 110, order: 2, permission: 'manage_global_settings' },
+    { id: 113, seed_key: 'admin.documentation', name: 'Documentation', icon: 'HelpCircle', url: 'admin://view/documentation', layout: 'admin', section: 'sidebar', parent_id: 110, order: 3, permission: 'manage_global_settings' },
+    { id: 114, seed_key: 'admin.telescope-monitoring', name: 'Telescope Monitoring', icon: 'Activity', url: 'admin://view/telescope-monitoring', layout: 'admin', section: 'sidebar', parent_id: 110, order: 4, permission: 'manage_global_settings' },
+
+    // #Database
+    { id: 120, seed_key: 'admin.group.database', name: 'Database', icon: 'Database', url: '#', layout: 'admin', section: 'sidebar', parent_id: null, order: 120, permission: 'manage_global_settings' },
+    { id: 121, seed_key: 'admin.db-manager', name: 'Data Manager', icon: 'Database', url: 'admin://view/database-manager', layout: 'admin', section: 'sidebar', parent_id: 120, order: 1, permission: 'manage_global_settings' },
+    { id: 122, seed_key: 'admin.db-backup', name: 'Backup', icon: 'Archive', url: 'admin://view/database-backup', layout: 'admin', section: 'sidebar', parent_id: 120, order: 2, permission: 'manage_global_settings' },
 
     // Public/Users topbar menus
-    { id: 100, seed_key: 'users.home', name: 'Beranda', icon: 'Home', url: '/', layout: 'users', section: 'topbar', parent_id: null, order: 1, permission: null },
-    { id: 101, seed_key: 'users.programs', name: 'Program', icon: 'BookOpen', url: '/programs', layout: 'users', section: 'topbar', parent_id: null, order: 2, permission: null },
-    { id: 102, seed_key: 'users.store', name: 'Store', icon: 'ShoppingBag', url: '/store', layout: 'users', section: 'topbar', parent_id: null, order: 3, permission: null },
-    { id: 103, seed_key: 'users.points', name: 'Saldo & Poin', icon: 'Coins', url: '/saldo-dan-points', layout: 'users', section: 'topbar', parent_id: null, order: 4, permission: null },
-    { id: 104, seed_key: 'users.workspace', name: 'Workspace', icon: 'LayoutDashboard', url: '/workspace', layout: 'users', section: 'topbar', parent_id: null, order: 5, permission: null },
+    { id: 200, seed_key: 'users.home', name: 'Beranda', icon: 'Home', url: '/', layout: 'users', section: 'topbar', parent_id: null, order: 1, permission: null },
+    { id: 201, seed_key: 'users.programs', name: 'Program', icon: 'BookOpen', url: '/programs', layout: 'users', section: 'topbar', parent_id: null, order: 2, permission: null },
+    { id: 202, seed_key: 'users.store', name: 'Store', icon: 'ShoppingBag', url: '/store', layout: 'users', section: 'topbar', parent_id: null, order: 3, permission: null },
+    { id: 203, seed_key: 'users.points', name: 'Saldo & Poin', icon: 'Coins', url: '/saldo-dan-points', layout: 'users', section: 'topbar', parent_id: null, order: 4, permission: null },
+    { id: 204, seed_key: 'users.workspace', name: 'Workspace', icon: 'LayoutDashboard', url: '/workspace', layout: 'users', section: 'topbar', parent_id: null, order: 5, permission: null },
   ];
 
   const colorPalettes = [
