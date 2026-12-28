@@ -71,6 +71,42 @@ export function userHasPermission(user, perm) {
   return list.some((p) => user.permissions.includes(p));
 }
 
+const SIX_MONTHS_MS = 180 * 24 * 60 * 60 * 1000;
+
+export function normalizeUserStatus(status) {
+  const s = String(status || 'active').toLowerCase().trim();
+  if (s === 'suspend' || s === 'suspended') return 'suspend';
+  if (s === 'non_active' || s === 'nonactive' || s === 'non-active' || s === 'inactive') {
+    return 'non_active';
+  }
+  return 'active';
+}
+
+export function isUserInactiveOverSixMonths(user) {
+  const ref = user?.last_login_at || user?.created_at;
+  if (!ref) return false;
+  const ts = new Date(ref).getTime();
+  if (Number.isNaN(ts)) return false;
+  return Date.now() - ts >= SIX_MONTHS_MS;
+}
+
+export function isProfileComplete(user, profile) {
+  if (!profile) return false;
+  const required = [
+    user?.name,
+    profile?.phone || user?.phone,
+    profile?.birth_place,
+    profile?.birth_date,
+    profile?.parent_name,
+    profile?.parent_phone,
+    profile?.school_name,
+    profile?.address,
+    profile?.city,
+    profile?.province,
+  ];
+  return required.every((val) => Boolean(String(val || '').trim()));
+}
+
 export function sanitizeUser(user, db) {
   if (!user) return null;
   const { password_hash, pin_hash, ...safe } = user;
@@ -79,15 +115,24 @@ export function sanitizeUser(user, db) {
     : null;
   const mentor = db.mentors.find((m) => m.user_id === safe.id) || null;
   const profile = db.userProfiles.find((p) => p.user_id === safe.id) || null;
+  const isVerified = Boolean(safe.is_verified || safe.profile_verified_at);
   return {
     ...safe,
+    status: normalizeUserStatus(safe.status),
+    is_verified: isVerified,
+    profile_locked: isVerified,
+    profile_verified_at: safe.profile_verified_at || null,
+    last_login_at: safe.last_login_at || null,
     branch: branch ? { id: branch.id, name: branch.name, code: branch.code } : null,
     mentor: mentor
       ? {
           id: mentor.id,
           specialization: mentor.specialization,
+          learning_topic: mentor.learning_topic || null,
+          topic_ids: Array.isArray(mentor.topic_ids) ? mentor.topic_ids : [],
           bio: mentor.bio,
           experience_years: mentor.experience_years,
+          is_active: mentor.is_active !== false && mentor.row_status !== 0 && mentor.row_status !== -1,
         }
       : null,
     profile,
@@ -106,9 +151,23 @@ export function sanitizeAdminUser(user, db) {
       guard_name: matched?.guard_name || 'web',
     };
   });
+  const accesses = (db.programAccesses || []).filter((a) => a.user_id === base.id);
+  const activeProgramsCount = accesses.filter((a) => String(a.status || '').toUpperCase() === 'ACTIVE').length;
+  const suspendedProgramsCount = accesses.filter((a) => String(a.status || '').toUpperCase() === 'SUSPENDED').length;
+  const inactiveOver6m = isUserInactiveOverSixMonths(user);
+  const refDate = user?.last_login_at || user?.created_at;
+  const daysSinceLastLogin = refDate && !Number.isNaN(new Date(refDate).getTime())
+    ? Math.max(0, Math.floor((Date.now() - new Date(refDate).getTime()) / 86400000))
+    : null;
   return {
     ...base,
     roles: roleObjects,
+    profile_complete: isProfileComplete(user, base.profile),
+    inactive_over_6_months: inactiveOver6m,
+    days_since_last_login: daysSinceLastLogin,
+    active_programs_count: activeProgramsCount,
+    suspended_programs_count: suspendedProgramsCount,
+    total_programs_count: accesses.length,
   };
 }
 

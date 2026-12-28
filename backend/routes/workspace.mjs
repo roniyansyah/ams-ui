@@ -881,6 +881,11 @@ export function createWorkspaceRouter(db, auth) {
     const totalBalance = Number(studentWallet.balance || 0) + Number(mentorWallet.balance || 0);
     const totalPending = Number(studentWallet.pending_balance || 0) + Number(mentorWallet.pending_balance || 0);
 
+    if (!Array.isArray(db.withdrawalChannels)) db.withdrawalChannels = [];
+    const userChannels = db.withdrawalChannels
+      .filter((c) => c.user_id === req.user.id)
+      .sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)) || String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+
     return ok(
       res,
       {
@@ -899,10 +904,76 @@ export function createWorkspaceRouter(db, auth) {
           balance: String(mentorWallet.balance),
           pending_balance: String(mentorWallet.pending_balance),
         },
+        withdrawal_channels: userChannels,
+        primary_withdrawal_channel: userChannels[0] || null,
         recent_transactions: txs,
       },
       'Data dompet berhasil dimuat'
     );
+  });
+
+  function upsertWithdrawalChannel(userId, payload, source = 'settings') {
+    if (!Array.isArray(db.withdrawalChannels)) db.withdrawalChannels = [];
+    const bankName = String(payload.bank_name || '').trim();
+    const bankAccountNumber = String(payload.bank_account_number || '').trim();
+    const bankAccountName = String(payload.bank_account_name || '').trim();
+    if (!bankName || !bankAccountNumber || !bankAccountName) return null;
+
+    const now = new Date().toISOString();
+    const existing = db.withdrawalChannels.find(
+      (c) =>
+        c.user_id === userId &&
+        c.bank_name.toLowerCase() === bankName.toLowerCase() &&
+        String(c.bank_account_number).trim() === bankAccountNumber
+    );
+
+    // Mark others non-primary when setting primary
+    db.withdrawalChannels.forEach((c) => {
+      if (c.user_id === userId) c.is_primary = false;
+    });
+
+    if (existing) {
+      existing.bank_name = bankName;
+      existing.bank_account_number = bankAccountNumber;
+      existing.bank_account_name = bankAccountName;
+      existing.is_primary = true;
+      existing.source = source;
+      existing.updated_at = now;
+      return existing;
+    }
+
+    const record = {
+      id: nextId(db.withdrawalChannels),
+      user_id: userId,
+      bank_name: bankName,
+      bank_account_number: bankAccountNumber,
+      bank_account_name: bankAccountName,
+      is_primary: true,
+      source,
+      created_at: now,
+      updated_at: now,
+    };
+    db.withdrawalChannels.unshift(record);
+    return record;
+  }
+
+  router.get('/wallet/withdrawal-channels', auth.requireAuth, (req, res) => {
+    if (!Array.isArray(db.withdrawalChannels)) db.withdrawalChannels = [];
+    const channels = db.withdrawalChannels
+      .filter((c) => c.user_id === req.user.id)
+      .sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)) || String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+    return ok(res, channels, 'Daftar rekening penarikan berhasil dimuat');
+  });
+
+  router.put('/wallet/withdrawal-channel', auth.requireAuth, (req, res) => {
+    if (!isUserMentorAccount(req.user)) {
+      return fail(res, 'Pengaturan rekening penarikan honor hanya aktif untuk akun Mentor.', 403);
+    }
+    const saved = upsertWithdrawalChannel(req.user.id, req.body || {}, 'settings');
+    if (!saved) {
+      return fail(res, 'Nama bank, nomor rekening, dan nama pemilik rekening wajib diisi.', 422);
+    }
+    return ok(res, saved, 'Rekening penarikan honor berhasil disimpan');
   });
 
   router.get('/wallet/transactions/:id', auth.requireAuth, (req, res) => {
@@ -1201,6 +1272,11 @@ export function createWorkspaceRouter(db, auth) {
       updated_at: now,
     };
     db.withdrawals.unshift(wd);
+    upsertWithdrawalChannel(
+      req.user.id,
+      { bank_name, bank_account_number, bank_account_name },
+      'wallet_withdraw'
+    );
 
     const tx = {
       id: nextId(db.walletTransactions),
@@ -1649,12 +1725,30 @@ export function createWorkspaceRouter(db, auth) {
     );
     const quotas = accesses.map((a) => computeAccessScheduleQuota(db, a));
     const { studentWallet, mentorWallet } = ensureWalletsForUser(db, req.user.id);
-    const mentors = (db.mentors || []).map((m) => ({
-      id: m.id,
-      name: m.name,
-      specialization: m.specialization || 'Pengajar A-Teams',
-      hourly_rate: Number(m.hourly_rate || 0),
-    }));
+    const activeMentors = (db.mentors || []).filter(
+      (m) => m.is_active !== false && m.row_status !== 0 && m.row_status !== -1
+    );
+    const resolvePublicMentorInfo = (m) => {
+      const topicIds = Array.isArray(m.topic_ids) ? m.topic_ids.map(Number) : [];
+      const topicNames = topicIds.length > 0
+        ? topicIds
+            .map((tid) => (db.learningTopics || []).find((t) => Number(t.id) === tid)?.name)
+            .filter(Boolean)
+        : String(m.learning_topic || m.specialization || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+      return {
+        id: m.id,
+        name: m.name,
+        specialization: topicNames.join(', ') || m.specialization || 'Pengajar A-Teams',
+        learning_topics: topicNames,
+        bio: m.bio || null,
+        experience_years: Number(m.experience_years || 0),
+        hourly_rate: Number(m.hourly_rate || 0),
+      };
+    };
+    const mentors = activeMentors.map((m) => resolvePublicMentorInfo(m));
     return ok(
       res,
       {
@@ -1670,18 +1764,41 @@ export function createWorkspaceRouter(db, auth) {
   router.get('/workspace/available-mentor-slots', auth.requireAuth, (req, res) => {
     const search = String(req.query.search || '').trim().toLowerCase();
     const programId = req.query.program_id ? Number(req.query.program_id) : null;
+    const activeMentorMap = new Map(
+      (db.mentors || [])
+        .filter((m) => m.is_active !== false && m.row_status !== 0 && m.row_status !== -1)
+        .map((m) => [Number(m.id), m])
+    );
     let slots = (db.availableTimes || [])
-      .filter((s) => s.slot_status === 'available')
+      .filter((s) => s.slot_status === 'available' && activeMentorMap.has(Number(s.mentor_id)))
       .map((s) => {
-        const mentor = (db.mentors || []).find((m) => m.id === Number(s.mentor_id));
+        const mentor = activeMentorMap.get(Number(s.mentor_id));
         const program = s.program_id
           ? (db.programs || []).find((p) => p.id === Number(s.program_id))
           : null;
+        const topicIds = mentor && Array.isArray(mentor.topic_ids) ? mentor.topic_ids.map(Number) : [];
+        const topicNames = mentor
+          ? topicIds.length > 0
+            ? topicIds
+                .map((tid) => (db.learningTopics || []).find((t) => Number(t.id) === tid)?.name)
+                .filter(Boolean)
+            : String(mentor.learning_topic || mentor.specialization || '')
+                .split(',')
+                .map((x) => x.trim())
+                .filter(Boolean)
+          : [];
         return {
           ...hydrateAvailableSlot(s),
           mentor: mentor
-            ? { id: mentor.id, name: mentor.name, specialization: mentor.specialization || 'Pengajar A-Teams' }
-            : { id: s.mentor_id, name: 'Mentor A-Teams', specialization: 'Umum' },
+            ? {
+                id: mentor.id,
+                name: mentor.name,
+                specialization: topicNames.join(', ') || mentor.specialization || 'Pengajar A-Teams',
+                learning_topics: topicNames,
+                bio: mentor.bio || null,
+                experience_years: Number(mentor.experience_years || 0),
+              }
+            : { id: s.mentor_id, name: 'Mentor A-Teams', specialization: 'Umum', learning_topics: [], bio: null, experience_years: 0 },
           program: program ? { id: program.id, name: program.name } : null,
         };
       });

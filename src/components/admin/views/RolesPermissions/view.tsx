@@ -93,6 +93,7 @@ export default function RolesPermissionsView() {
   const [permSearch, setPermSearch] = useState('');
   const [permFilter, setPermFilter] = useState<PermFilter>('all');
   const [statsOpen, setStatsOpen] = useState(false);
+  const [isMobileRolesOpen, setIsMobileRolesOpen] = useState(true);
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set());
   const [hasInitExpanded, setHasInitExpanded] = useState(false);
 
@@ -432,73 +433,219 @@ export default function RolesPermissionsView() {
         </AnimatePresence>
       </div>
 
-      {/* MOBILE Role Switcher Bar (< md) — Horizontal pills + "Semua Role" Drawer Button */}
-      <div className="space-y-2.5 md:hidden">
-        <div className="flex items-center justify-between gap-2">
-          <Tabs value={activeGuard} onValueChange={handleGuardChange} className="flex-1">
-            <TabsList className="grid h-10 w-full grid-cols-2 border border-border bg-muted">
-              <TabsTrigger
-                value="web"
-                className="text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm"
-              >
-                Akses Web
-              </TabsTrigger>
-              <TabsTrigger
-                value="sanctum"
-                className="text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm"
-              >
-                Akses API
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
+      {/* MOBILE Role Directory Card (< md) — Structured collapsible vertical list */}
+      <div className="overflow-hidden rounded-2xl border border-chart-2/30 bg-card shadow-sm md:hidden">
+        <div className="flex items-center justify-between gap-2 bg-chart-2/10 px-3.5 py-2.5">
+          <button
+            type="button"
+            onClick={() => setIsMobileRolesOpen((prev) => !prev)}
+            aria-expanded={isMobileRolesOpen}
+            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          >
+            <Shield className="size-4 shrink-0 text-chart-2" />
+            <span className="truncate text-xs font-semibold text-foreground">
+              Daftar Role
+            </span>
+            <Badge
+              variant="outline"
+              className="shrink-0 border-chart-2/35 bg-background/80 px-1.5 py-0 text-[10px] font-semibold text-chart-2 tabular-nums"
+            >
+              {guardRoles.length}
+            </Badge>
+            {isMobileRolesOpen ? (
+              <ChevronUp className="ml-auto size-4 shrink-0 text-muted-foreground" />
+            ) : (
+              <ChevronDown className="ml-auto size-4 shrink-0 text-muted-foreground" />
+            )}
+          </button>
 
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={() => setIsRolePickerOpen(true)}
-            className="h-10 shrink-0 gap-1.5 rounded-xl border-chart-2/35 bg-card px-3 text-xs font-semibold text-foreground hover:bg-chart-2/10"
+            className="h-8 shrink-0 gap-1.5 rounded-lg border-chart-2/35 bg-background/90 px-2.5 text-[11px] font-semibold text-foreground hover:bg-chart-2/10"
           >
             <List className="size-3.5 text-chart-2" />
-            Daftar
+            Semua
           </Button>
         </div>
 
-        {/* Horizontal scrollable role pills */}
-        <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {guardRoles.map((r) => {
-            const active = selectedRoleId === r.id;
-            return (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => setSelectedRoleId(r.id)}
-                className={cn(
-                  'flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors',
-                  active
-                    ? 'border-primary bg-primary text-primary-foreground shadow-sm'
-                    : 'border-border bg-card text-foreground hover:bg-muted'
-                )}
-              >
-                <Shield className={cn('size-3.5 shrink-0', active ? 'text-primary-foreground' : 'text-chart-2')} />
-                <span className="capitalize whitespace-nowrap">{formatRoleLabel(r.name)}</span>
-                <span
-                  className={cn(
-                    'rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums',
-                    active ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-muted-foreground'
-                  )}
-                >
-                  {r.permissions?.length ?? 0}
-                </span>
-              </button>
-            );
-          })}
-          {guardRoles.length === 0 && (
-            <div className="w-full rounded-xl border border-dashed border-border py-3 text-center text-xs text-muted-foreground">
-              Tidak ada role pada platform ini.
+        {/* Compact Active Role Bar when collapsed */}
+        {!isMobileRolesOpen && selectedRole && (
+          <button
+            type="button"
+            onClick={() => setIsMobileRolesOpen(true)}
+            className="flex w-full items-center justify-between gap-3 border-t border-border/70 px-3.5 py-3 text-left transition-colors hover:bg-muted/40"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                <Shield className="size-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold capitalize text-foreground">
+                  {formatRoleLabel(selectedRole.name)}
+                </p>
+                <div className="mt-1 flex items-center gap-2">
+                  <div className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
+                    <div
+                      className={cn(
+                        'h-full rounded-full transition-all duration-300',
+                        progressPct === 100 ? 'bg-chart-3' : 'bg-chart-2'
+                      )}
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                  <span className="shrink-0 text-[10px] font-semibold text-muted-foreground tabular-nums">
+                    {selectedCount}/{totalGuardPerms}
+                  </span>
+                </div>
+              </div>
             </div>
+            <span className="shrink-0 text-[11px] font-semibold text-primary">Ganti</span>
+          </button>
+        )}
+
+        <AnimatePresence initial={false}>
+          {isMobileRolesOpen && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="overflow-hidden"
+            >
+              <div className="space-y-3 border-t border-border/70 p-3">
+                <div className="flex flex-col gap-2.5">
+                  <Tabs value={activeGuard} onValueChange={handleGuardChange} className="w-full">
+                    <TabsList className="grid h-9 w-full grid-cols-2 border border-border bg-muted">
+                      <TabsTrigger
+                        value="web"
+                        className="text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm"
+                      >
+                        Akses Web
+                      </TabsTrigger>
+                      <TabsTrigger
+                        value="sanctum"
+                        className="text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm"
+                      >
+                        Akses API
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={roleSearch}
+                      onChange={(e) => setRoleSearch(e.target.value)}
+                      placeholder="Cari nama role..."
+                      className="h-9 rounded-xl bg-background pl-8 pr-8 text-xs"
+                    />
+                    {roleSearch && (
+                      <button
+                        type="button"
+                        aria-label="Hapus pencarian role"
+                        onClick={() => setRoleSearch('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Vertical structured role rows */}
+                {filteredRoles.length > 0 ? (
+                  <div className="max-h-60 divide-y divide-border/60 overflow-y-auto rounded-xl border border-border bg-background">
+                    {filteredRoles.map((r) => {
+                      const active = selectedRoleId === r.id;
+                      const permCount = r.permissions?.length ?? 0;
+                      const pct =
+                        totalGuardPerms > 0
+                          ? Math.min(100, Math.round((permCount / totalGuardPerms) * 100))
+                          : 0;
+
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => setSelectedRoleId(r.id)}
+                          aria-pressed={active}
+                          className={cn(
+                            'flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors active:bg-muted/70',
+                            active
+                              ? 'bg-primary/10 text-primary'
+                              : 'bg-background text-foreground hover:bg-muted/40'
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              'flex size-8 shrink-0 items-center justify-center rounded-lg border transition-colors',
+                              active
+                                ? 'border-primary bg-primary text-primary-foreground'
+                                : 'border-chart-2/25 bg-chart-2/10 text-chart-2'
+                            )}
+                          >
+                            <Shield className="size-4" />
+                          </span>
+
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[13px] font-semibold capitalize leading-tight">
+                              {formatRoleLabel(r.name)}
+                            </p>
+                            <div className="mt-1.5 flex items-center gap-2">
+                              <div className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
+                                <div
+                                  className={cn(
+                                    'h-full rounded-full transition-all duration-300',
+                                    pct === 100 ? 'bg-chart-3' : 'bg-chart-2'
+                                  )}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                'px-1.5 py-0 text-[10px] font-semibold tabular-nums',
+                                active
+                                  ? 'border-primary/35 bg-background text-primary'
+                                  : pct === 100
+                                    ? 'border-chart-3/35 bg-chart-3/10 text-chart-3'
+                                    : 'border-border bg-muted/40 text-muted-foreground'
+                              )}
+                            >
+                              {permCount}/{totalGuardPerms}
+                            </Badge>
+                            {active && <Check className="size-4 shrink-0 text-primary" />}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-border bg-background/60 px-3 py-6 text-center text-xs text-muted-foreground">
+                    {guardRoles.length === 0
+                      ? 'Tidak ada role pada platform ini.'
+                      : 'Role tidak ditemukan.'}
+                  </div>
+                )}
+
+                {guardRoles.length > 0 && (
+                  <p className="px-0.5 text-[11px] text-muted-foreground">
+                    Menampilkan <span className="font-semibold text-foreground tabular-nums">{filteredRoles.length}</span> dari{' '}
+                    <span className="font-semibold text-foreground tabular-nums">{guardRoles.length}</span> role
+                    {filteredRoles.length > 4 ? ' · gulir untuk melihat lainnya' : ''}.
+                  </p>
+                )}
+              </div>
+            </motion.div>
           )}
-        </div>
+        </AnimatePresence>
       </div>
 
       {/* Main Content Grid (Desktop 2-col, Mobile focused on Permissions) */}
@@ -969,18 +1116,36 @@ export default function RolesPermissionsView() {
 
       {/* Mobile Full Role Picker Dialog */}
       <Dialog open={isRolePickerOpen} onOpenChange={setIsRolePickerOpen}>
-        <DialogContent className="flex max-h-[82dvh] w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 sm:max-w-md">
-          <DialogHeader className="shrink-0 border-b border-border px-5 pb-3 pt-5 pr-12 text-left">
+        <DialogContent className="flex max-h-[85dvh] w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 sm:max-w-md">
+          <DialogHeader className="shrink-0 border-b border-border bg-chart-2/10 px-5 pb-3 pt-5 pr-12 text-left">
             <DialogTitle className="flex items-center gap-2 text-base">
               <Shield className="size-4 text-chart-2" />
-              Pilih Role ({guardRoles.length})
+              Daftar Role ({guardRoles.length})
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Platform: {activeGuard === 'web' ? 'Akses Web' : 'Akses API'}
+              Pilih role untuk mengatur hak izin pada platform{' '}
+              {activeGuard === 'web' ? 'Akses Web' : 'Akses API'}.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="shrink-0 border-b border-border/70 px-4 py-3">
+          <div className="shrink-0 space-y-2.5 border-b border-border/70 px-4 py-3">
+            <Tabs value={activeGuard} onValueChange={handleGuardChange} className="w-full">
+              <TabsList className="grid h-9 w-full grid-cols-2 border border-border bg-muted">
+                <TabsTrigger
+                  value="web"
+                  className="text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm"
+                >
+                  Akses Web
+                </TabsTrigger>
+                <TabsTrigger
+                  value="sanctum"
+                  className="text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm"
+                >
+                  Akses API
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -1002,49 +1167,93 @@ export default function RolesPermissionsView() {
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3">
-            {filteredRoles.map((r) => {
-              const active = selectedRoleId === r.id;
-              return (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedRoleId(r.id);
-                    setIsRolePickerOpen(false);
-                  }}
-                  className={cn(
-                    'flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-3 text-left transition-colors',
-                    active
-                      ? 'border-primary/45 bg-primary/10 text-primary'
-                      : 'border-border bg-background text-foreground hover:bg-muted'
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <Shield
-                      className={cn('size-4 shrink-0', active ? 'text-primary' : 'text-chart-2')}
-                    />
-                    <span className="truncate text-sm font-medium capitalize">
-                      {formatRoleLabel(r.name)}
-                    </span>
-                  </span>
-                  <Badge
-                    variant="outline"
-                    className={cn(
-                      'shrink-0 text-[11px] font-semibold tabular-nums',
-                      active ? 'border-primary/35 bg-background text-primary' : 'text-muted-foreground'
-                    )}
-                  >
-                    {r.permissions?.length ?? 0} izin
-                  </Badge>
-                </button>
-              );
-            })}
-            {filteredRoles.length === 0 && (
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            {filteredRoles.length > 0 ? (
+              <div className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border bg-background">
+                {filteredRoles.map((r) => {
+                  const active = selectedRoleId === r.id;
+                  const permCount = r.permissions?.length ?? 0;
+                  const pct =
+                    totalGuardPerms > 0
+                      ? Math.min(100, Math.round((permCount / totalGuardPerms) * 100))
+                      : 0;
+
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedRoleId(r.id);
+                        setIsRolePickerOpen(false);
+                      }}
+                      className={cn(
+                        'flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors active:bg-muted/70',
+                        active
+                          ? 'bg-primary/10 text-primary'
+                          : 'bg-background text-foreground hover:bg-muted/40'
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'flex size-9 shrink-0 items-center justify-center rounded-lg border',
+                          active
+                            ? 'border-primary bg-primary text-primary-foreground'
+                            : 'border-chart-2/25 bg-chart-2/10 text-chart-2'
+                        )}
+                      >
+                        <Shield className="size-4" />
+                      </span>
+
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold capitalize leading-tight">
+                          {formatRoleLabel(r.name)}
+                        </p>
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <div className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
+                            <div
+                              className={cn(
+                                'h-full rounded-full transition-all duration-300',
+                                pct === 100 ? 'bg-chart-3' : 'bg-chart-2'
+                              )}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">
+                            {pct}%
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            'text-[11px] font-semibold tabular-nums',
+                            active
+                              ? 'border-primary/35 bg-background text-primary'
+                              : pct === 100
+                                ? 'border-chart-3/35 bg-chart-3/10 text-chart-3'
+                                : 'text-muted-foreground'
+                          )}
+                        >
+                          {permCount}/{totalGuardPerms}
+                        </Badge>
+                        {active && <Check className="size-4 shrink-0 text-primary" />}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
               <p className="py-8 text-center text-xs text-muted-foreground">
                 Role tidak ditemukan.
               </p>
             )}
+          </div>
+
+          <div className="shrink-0 border-t border-border bg-muted/30 px-4 py-2.5 text-center text-[11px] text-muted-foreground">
+            Menampilkan <span className="font-semibold text-foreground tabular-nums">{filteredRoles.length}</span> dari{' '}
+            <span className="font-semibold text-foreground tabular-nums">{guardRoles.length}</span> role
           </div>
         </DialogContent>
       </Dialog>

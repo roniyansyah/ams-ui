@@ -24,6 +24,7 @@ import {
   Loader2,
   ExternalLink,
   Info,
+  Lock,
 } from 'lucide-react';
 
 export default function IdentityForm() {
@@ -137,19 +138,45 @@ export default function IdentityForm() {
   ];
   const filledCount = fieldsToCheck.filter((f) => Boolean(f)).length;
   const completionPercentage = Math.round((filledCount / fieldsToCheck.length) * 100);
+  const isProfileLocked = Boolean(
+    user?.profile_locked || user?.is_verified || user?.profile_verified_at
+  );
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
+      {isProfileLocked && (
+        <Card className="border-chart-3/40 bg-chart-3/10">
+          <CardContent className="flex items-start gap-3 p-4">
+            <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-chart-3/20 text-chart-3">
+              <Lock className="size-4" />
+            </span>
+            <div className="space-y-0.5">
+              <p className="text-sm font-semibold text-foreground">
+                Data Profil Telah Diverifikasi &amp; Dikunci
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Isian data tambahan Anda sudah diverifikasi oleh Admin sehingga terkunci untuk mencegah perubahan tidak sengaja. Hubungi pengelola cabang jika memerlukan perbaikan data.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Kelengkapan Data Progress */}
       <Card className="border-primary/20 bg-primary/5 dark:bg-primary/[0.03]">
         <CardContent className="p-4 sm:p-5">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div className="space-y-1">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-semibold text-foreground">Kelengkapan Identitas</h3>
                 <Badge variant={completionPercentage === 100 ? 'default' : 'secondary'} className="text-xs">
                   {completionPercentage}% Selesai
                 </Badge>
+                {isProfileLocked && (
+                  <Badge variant="outline" className="border-chart-3/40 bg-chart-3/10 text-xs text-chart-3">
+                    <Lock className="mr-1 size-3" /> Verificated
+                  </Badge>
+                )}
               </div>
               <p className="text-xs text-muted-foreground">
                 Lengkapi identitas untuk mempercepat aktivasi dan verifikasi program bimbingan belajar.
@@ -164,6 +191,8 @@ export default function IdentityForm() {
           </div>
         </CardContent>
       </Card>
+
+      <fieldset disabled={isProfileLocked} className="space-y-6 disabled:opacity-80">
 
       {/* 1. Biodata Pribadi */}
       <Card className="border-border">
@@ -505,23 +534,27 @@ export default function IdentityForm() {
         </CardContent>
       </Card>
 
+      </fieldset>
+
       {/* Submit Button */}
-      <div className="sticky bottom-20 md:static z-20 flex justify-end p-2 md:p-0 bg-background md:bg-transparent md:-none rounded-xl">
-        <Button
-          type="submit"
-          disabled={loading}
-          className="w-full sm:w-auto px-8 h-11 rounded-xl text-sm font-semibold"
-        >
-          {loading ? (
-            <>
-              <Loader2 className="mr-2 size-4 animate-spin" />
-              Menyimpan Perubahan...
-            </>
-          ) : (
-            'Simpan Data Identitas'
-          )}
-        </Button>
-      </div>
+      {!isProfileLocked && (
+        <div className="sticky bottom-20 md:static z-20 flex justify-end p-2 md:p-0 bg-background md:bg-transparent md:-none rounded-xl">
+          <Button
+            type="submit"
+            disabled={loading}
+            className="w-full sm:w-auto px-8 h-11 rounded-xl text-sm font-semibold"
+          >
+            {loading ? (
+              <>
+                <Loader2 className="mr-2 size-4 animate-spin" />
+                Menyimpan Perubahan...
+              </>
+            ) : (
+              'Simpan Data Identitas'
+            )}
+          </Button>
+        </div>
+      )}
     </form>
   );
 }

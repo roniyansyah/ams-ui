@@ -34,6 +34,9 @@ export function createAuthRouter(db, auth, upload) {
       return fail(res, 'Email atau password tidak sesuai.', 401);
     }
 
+    const nowIso = new Date().toISOString();
+    user.last_login_at = nowIso;
+
     const { token, tokenHash, expiresAt } = createSessionToken(user.id, 24);
     db.tokens.push({
       id: nextId(db.tokens),
@@ -41,7 +44,7 @@ export function createAuthRouter(db, auth, upload) {
       token_hash: tokenHash,
       expires_at: expiresAt,
       revoked_at: null,
-      created_at: new Date().toISOString(),
+      created_at: nowIso,
     });
 
     ensureWalletsForUser(db, user.id);
@@ -89,6 +92,9 @@ export function createAuthRouter(db, auth, upload) {
       roles: ['member'],
       permissions: ['view_profile', 'edit_profile'],
       status: 'active',
+      is_verified: false,
+      profile_verified_at: null,
+      last_login_at: now,
       password_hash: hashSecret(password),
       pin_hash: null,
       pin_failed_attempts: 0,
@@ -97,6 +103,7 @@ export function createAuthRouter(db, auth, upload) {
       profile_image_url: null,
       avatar_url: null,
       row_status: 1,
+      deleted_at: null,
       created_at: now,
       updated_at: now,
     };
@@ -184,8 +191,8 @@ export function createAuthRouter(db, auth, upload) {
       db.userProfiles.push(profile);
     }
 
-    const allowedProfileFields = [
-      'phone',
+    const isLocked = Boolean(user.is_verified || user.profile_verified_at);
+    const lockedProfileFields = [
       'birth_place',
       'birth_date',
       'parent_name',
@@ -201,14 +208,22 @@ export function createAuthRouter(db, auth, upload) {
       'latitude',
       'longitude',
     ];
+    const allowedProfileFields = ['phone', ...lockedProfileFields];
     for (const key of allowedProfileFields) {
       if (body[key] !== undefined) {
+        if (isLocked && lockedProfileFields.includes(key)) continue;
         profile[key] = body[key];
       }
     }
     profile.updated_at = new Date().toISOString();
 
-    return ok(res, sanitizeUser(user, db), 'Profil berhasil diperbarui');
+    return ok(
+      res,
+      sanitizeUser(user, db),
+      isLocked
+        ? 'Profil dasar diperbarui. Data tambahan terkunci karena akun sudah terverifikasi.'
+        : 'Profil berhasil diperbarui'
+    );
   });
 
   // POST /auth/change-password

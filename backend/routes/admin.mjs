@@ -1,10 +1,13 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import {
+  ADMIN_ROLES,
   csvCell,
   fail,
   getBranchFilter,
   hashSecret,
+  isUserInactiveOverSixMonths,
+  normalizeUserStatus,
   ok,
   paginate,
   safePatch,
@@ -740,31 +743,207 @@ export function createAdminRouter(db, auth, upload) {
   });
 
   // ---- Users Management ----
+  const PENGELOLA_ROLES = new Set(ADMIN_ROLES.map((r) => String(r).toLowerCase()));
+
+  function buildUsersStats(scopeUsers) {
+    const member = scopeUsers.filter((u) => (u.roles || []).includes('member')).length;
+    const student = scopeUsers.filter((u) => (u.roles || []).includes('student')).length;
+    const mentorUtama = scopeUsers.filter((u) => (u.roles || []).includes('mentor_utama')).length;
+    const mentorHarian = scopeUsers.filter((u) => (u.roles || []).includes('mentor_harian')).length;
+    const pengelola = scopeUsers.filter((u) =>
+      (u.roles || []).some((r) => PENGELOLA_ROLES.has(String(r).toLowerCase()))
+    ).length;
+    const active = scopeUsers.filter((u) => normalizeUserStatus(u.status) === 'active').length;
+    const suspend = scopeUsers.filter((u) => normalizeUserStatus(u.status) === 'suspend').length;
+    const nonActive = scopeUsers.filter((u) => normalizeUserStatus(u.status) === 'non_active').length;
+    const verified = scopeUsers.filter((u) => Boolean(u.is_verified || u.profile_verified_at)).length;
+    const inactive6mWarning = scopeUsers.filter(
+      (u) => normalizeUserStatus(u.status) === 'active' && isUserInactiveOverSixMonths(u)
+    ).length;
+
+    return {
+      total_all: scopeUsers.length,
+      member,
+      student,
+      mentor_utama: mentorUtama,
+      mentor_harian: mentorHarian,
+      pengelola,
+      active,
+      suspend,
+      non_active: nonActive,
+      verified,
+      unverified: scopeUsers.length - verified,
+      inactive_6m_warning: inactive6mWarning,
+    };
+  }
+
+  function applyUserStatusSideEffects(user, nextStatus, nowIso) {
+    const prevStatus = normalizeUserStatus(user.status);
+    user.status = nextStatus;
+
+    if (nextStatus === 'suspend') {
+      // Force-revoke active learning access for running programs and revoke active login tokens
+      let suspendedAccesses = 0;
+      (db.programAccesses || []).forEach((access) => {
+        if (access.user_id === user.id && String(access.status || '').toUpperCase() === 'ACTIVE') {
+          access.status = 'SUSPENDED';
+          access.suspended_by_user_status = true;
+          access.suspended_at = nowIso;
+          suspendedAccesses += 1;
+        }
+      });
+      (db.tokens || []).forEach((tok) => {
+        if (tok.user_id === user.id && !tok.revoked_at) {
+          tok.revoked_at = nowIso;
+        }
+      });
+      return { prevStatus, nextStatus, suspendedAccesses, restoredAccesses: 0 };
+    }
+
+    if (nextStatus === 'active' && prevStatus === 'suspend') {
+      let restoredAccesses = 0;
+      (db.programAccesses || []).forEach((access) => {
+        if (
+          access.user_id === user.id &&
+          String(access.status || '').toUpperCase() === 'SUSPENDED' &&
+          access.suspended_by_user_status
+        ) {
+          access.status = 'ACTIVE';
+          delete access.suspended_by_user_status;
+          delete access.suspended_at;
+          restoredAccesses += 1;
+        }
+      });
+      return { prevStatus, nextStatus, suspendedAccesses: 0, restoredAccesses };
+    }
+
+    return { prevStatus, nextStatus, suspendedAccesses: 0, restoredAccesses: 0 };
+  }
+
+  function assertUserBranchAccess(req, res, targetUser) {
+    const scopedBranchId = getBranchFilter(req.user);
+    if (scopedBranchId && targetUser.branch_id !== scopedBranchId) {
+      fail(res, 'Anda tidak memiliki akses untuk mengelola pengguna dari cabang lain.', 403);
+      return false;
+    }
+    return true;
+  }
+
+  function hydrateAdminUserDetail(user) {
+    const base = sanitizeAdminUser(user, db);
+    const accesses = (db.programAccesses || [])
+      .filter((a) => a.user_id === user.id)
+      .map((a) => {
+        const prog = (db.programs || []).find((p) => p.id === a.program_id);
+        return {
+          ...a,
+          program_title: prog?.title || prog?.name || `Program #${a.program_id}`,
+          program_slug: prog?.slug || null,
+        };
+      });
+    const ordersCount = (db.orders || []).filter((o) => o.user_id === user.id).length;
+    const certificatesCount = (db.certificates || []).filter((c) => c.user_id === user.id).length;
+    return {
+      ...base,
+      program_accesses: accesses,
+      orders_count: ordersCount,
+      certificates_count: certificatesCount,
+    };
+  }
+
   router.get('/admin/users', auth.requireAuth, auth.requireAdmin, (req, res) => {
-    const branchId = getBranchFilter(req.user);
+    const scopedBranchId = getBranchFilter(req.user);
     const search = String(req.query.search || '').trim().toLowerCase();
     const roleFilter = req.query.role ? String(req.query.role) : '';
+    const statusFilter = req.query.status ? String(req.query.status).toLowerCase().trim() : '';
+    const verifiedFilter = req.query.verified ? String(req.query.verified).toLowerCase().trim() : '';
+    const inactive6mFilter = ['1', 'true', 'yes'].includes(String(req.query.inactive_6m || '').toLowerCase());
+    const sortBy = String(req.query.sort || 'id_asc');
     const qBranch = req.query.branch_id ? Number(req.query.branch_id) : null;
 
-    let list = db.users.filter((u) => u.row_status !== -1);
-    if (branchId) list = list.filter((u) => u.branch_id === branchId);
-    else if (qBranch) list = list.filter((u) => u.branch_id === qBranch);
-    if (roleFilter) list = list.filter((u) => u.roles.includes(roleFilter));
+    let scopeUsers = db.users.filter((u) => u.row_status !== -1);
+    if (scopedBranchId) {
+      scopeUsers = scopeUsers.filter((u) => u.branch_id === scopedBranchId);
+    }
+
+    const stats = buildUsersStats(scopeUsers);
+
+    let list = [...scopeUsers];
+    if (!scopedBranchId && qBranch) list = list.filter((u) => u.branch_id === qBranch);
+    if (roleFilter) {
+      if (roleFilter === 'pengelola') {
+        list = list.filter((u) =>
+          (u.roles || []).some((r) => PENGELOLA_ROLES.has(String(r).toLowerCase()))
+        );
+      } else {
+        list = list.filter((u) => (u.roles || []).includes(roleFilter));
+      }
+    }
+    if (statusFilter && statusFilter !== 'all') {
+      const normalized = normalizeUserStatus(statusFilter);
+      list = list.filter((u) => normalizeUserStatus(u.status) === normalized);
+    }
+    if (verifiedFilter === 'verified') {
+      list = list.filter((u) => Boolean(u.is_verified || u.profile_verified_at));
+    } else if (verifiedFilter === 'unverified') {
+      list = list.filter((u) => !Boolean(u.is_verified || u.profile_verified_at));
+    }
+    if (inactive6mFilter) {
+      list = list.filter((u) => isUserInactiveOverSixMonths(u));
+    }
     if (search) {
       list = list.filter(
-        (u) => u.name.toLowerCase().includes(search) || u.email.toLowerCase().includes(search)
+        (u) =>
+          u.name.toLowerCase().includes(search) ||
+          u.email.toLowerCase().includes(search) ||
+          String(u.phone || '').toLowerCase().includes(search)
       );
     }
 
+    list.sort((a, b) => {
+      switch (sortBy) {
+        case 'name_asc':
+          return String(a.name || '').localeCompare(String(b.name || ''), 'id-ID');
+        case 'name_desc':
+          return String(b.name || '').localeCompare(String(a.name || ''), 'id-ID');
+        case 'newest':
+          return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+        case 'last_login_asc':
+          return (
+            new Date(a.last_login_at || a.created_at || 0).getTime() -
+            new Date(b.last_login_at || b.created_at || 0).getTime()
+          );
+        case 'last_login_desc':
+          return (
+            new Date(b.last_login_at || b.created_at || 0).getTime() -
+            new Date(a.last_login_at || a.created_at || 0).getTime()
+          );
+        default:
+          return a.id - b.id;
+      }
+    });
+
     const sanitized = list.map((u) => sanitizeAdminUser(u, db));
     const pageData = paginate(sanitized, req.query);
-    return ok(res, pageData, 'Users retrieved successfully');
+    return ok(
+      res,
+      {
+        ...pageData,
+        stats,
+        scope: {
+          is_branch_scoped: Boolean(scopedBranchId),
+          branch_id: scopedBranchId,
+        },
+      },
+      'Users retrieved successfully'
+    );
   });
 
   router.get('/admin/users/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
     const user = db.users.find((u) => u.id === Number(req.params.id) && u.row_status !== -1);
     if (!user) return fail(res, 'User tidak ditemukan', 404);
-    return ok(res, sanitizeAdminUser(user, db), 'User retrieved');
+    if (!assertUserBranchAccess(req, res, user)) return;
+    return ok(res, hydrateAdminUserDetail(user), 'User retrieved');
   });
 
   function resolveRoleNames(role, roles) {
@@ -791,23 +970,45 @@ export function createAdminRouter(db, auth, upload) {
   }
 
   router.post('/admin/users', auth.requireAuth, auth.requireAdmin, (req, res) => {
-    const { name, email, password, role, roles, branch_id, phone } = req.body || {};
+    const scopedBranchId = getBranchFilter(req.user);
+    const {
+      name,
+      email,
+      password,
+      role,
+      roles,
+      branch_id,
+      phone,
+      status,
+      is_verified,
+      use_default_password,
+    } = req.body || {};
     if (!name || !email) return fail(res, 'Nama dan email wajib diisi.', 422);
-    if (db.users.some((u) => u.email.toLowerCase() === String(email).toLowerCase())) {
+    if (db.users.some((u) => u.row_status !== -1 && u.email.toLowerCase() === String(email).toLowerCase())) {
       return fail(res, 'Email sudah terdaftar.', 422);
     }
+    const finalPassword = use_default_password || !password ? '12345678' : String(password);
+    if (finalPassword.length < 8) {
+      return fail(res, 'Kata sandi minimal 8 karakter.', 422);
+    }
     const roleList = resolveRoleNames(role, roles) || ['member'];
+    const normalizedStatus = normalizeUserStatus(status);
+    const verifiedFlag = Boolean(is_verified);
+    const resolvedBranchId = scopedBranchId ? scopedBranchId : branch_id ? Number(branch_id) : null;
     const now = new Date().toISOString();
     const user = {
       id: nextId(db.users),
       name: String(name).trim(),
       email: String(email).trim().toLowerCase(),
-      phone: phone || '',
-      branch_id: branch_id ? Number(branch_id) : null,
+      phone: phone ? String(phone).trim() : '',
+      branch_id: resolvedBranchId,
       roles: roleList,
       permissions: permissionsForRoles(roleList),
-      status: 'active',
-      password_hash: hashSecret(password || 'password'),
+      status: normalizedStatus,
+      is_verified: verifiedFlag,
+      profile_verified_at: verifiedFlag ? now : null,
+      last_login_at: null,
+      password_hash: hashSecret(finalPassword),
       pin_hash: null,
       pin_failed_attempts: 0,
       pin_locked_until: null,
@@ -815,40 +1016,202 @@ export function createAdminRouter(db, auth, upload) {
       profile_image_url: null,
       avatar_url: null,
       row_status: 1,
+      deleted_at: null,
       created_at: now,
       updated_at: now,
     };
     db.users.push(user);
     ensureWalletsForUser(db, user.id);
-    return ok(res, sanitizeAdminUser(user, db), 'User berhasil dibuat', 201);
+    return ok(res, hydrateAdminUserDetail(user), 'User berhasil dibuat', 201);
   });
 
   router.put('/admin/users/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
-    const user = db.users.find((u) => u.id === Number(req.params.id));
+    const user = db.users.find((u) => u.id === Number(req.params.id) && u.row_status !== -1);
     if (!user) return fail(res, 'User tidak ditemukan', 404);
-    const { name, email, password, role, roles, branch_id, phone, status } = req.body || {};
+    if (!assertUserBranchAccess(req, res, user)) return;
+
+    const scopedBranchId = getBranchFilter(req.user);
+    const {
+      name,
+      email,
+      password,
+      role,
+      roles,
+      branch_id,
+      phone,
+      status,
+      is_verified,
+      profile: profilePatch,
+    } = req.body || {};
+    const now = new Date().toISOString();
+
+    if (email !== undefined) {
+      const normalizedEmail = String(email).trim().toLowerCase();
+      if (
+        db.users.some(
+          (u) => u.id !== user.id && u.row_status !== -1 && u.email.toLowerCase() === normalizedEmail
+        )
+      ) {
+        return fail(res, 'Email sudah digunakan oleh pengguna lain.', 422);
+      }
+      user.email = normalizedEmail;
+    }
     if (name !== undefined) user.name = String(name).trim();
-    if (email !== undefined) user.email = String(email).trim().toLowerCase();
-    if (phone !== undefined) user.phone = String(phone);
-    if (status !== undefined) user.status = String(status);
-    if (branch_id !== undefined) user.branch_id = branch_id ? Number(branch_id) : null;
+    if (phone !== undefined) user.phone = String(phone).trim();
+    if (branch_id !== undefined && !scopedBranchId) {
+      user.branch_id = branch_id ? Number(branch_id) : null;
+    }
+    if (status !== undefined) {
+      applyUserStatusSideEffects(user, normalizeUserStatus(status), now);
+    }
+    if (is_verified !== undefined) {
+      const nextVerified = Boolean(is_verified);
+      user.is_verified = nextVerified;
+      user.profile_verified_at = nextVerified ? user.profile_verified_at || now : null;
+    }
     const roleList = resolveRoleNames(role, roles);
     if (roleList) {
       user.roles = roleList;
       user.permissions = permissionsForRoles(roleList);
     }
-    if (password && String(password).length >= 8) {
+    if (password && String(password).length > 0) {
+      if (String(password).length < 8) {
+        return fail(res, 'Kata sandi minimal 8 karakter.', 422);
+      }
       user.password_hash = hashSecret(password);
     }
-    user.updated_at = new Date().toISOString();
-    return ok(res, sanitizeAdminUser(user, db), 'User berhasil diperbarui');
+
+    if (profilePatch && typeof profilePatch === 'object' && !Array.isArray(profilePatch)) {
+      let profile = db.userProfiles.find((p) => p.user_id === user.id);
+      if (!profile) {
+        profile = { id: nextId(db.userProfiles), user_id: user.id, created_at: now };
+        db.userProfiles.push(profile);
+      }
+      const allowedProfileFields = [
+        'phone',
+        'birth_place',
+        'birth_date',
+        'parent_name',
+        'parent_phone',
+        'school_name',
+        'school_level',
+        'school_major',
+        'address',
+        'city',
+        'province',
+        'postal_code',
+        'maps_url',
+        'house_photo_url',
+      ];
+      allowedProfileFields.forEach((key) => {
+        if (profilePatch[key] !== undefined) {
+          profile[key] = profilePatch[key];
+        }
+      });
+      if (profilePatch.phone !== undefined && phone === undefined) {
+        user.phone = String(profilePatch.phone || '').trim();
+      }
+      profile.updated_at = now;
+    }
+
+    user.updated_at = now;
+    return ok(res, hydrateAdminUserDetail(user), 'User berhasil diperbarui');
+  });
+
+  router.post('/admin/users/:id/status', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const user = db.users.find((u) => u.id === Number(req.params.id) && u.row_status !== -1);
+    if (!user) return fail(res, 'User tidak ditemukan', 404);
+    if (!assertUserBranchAccess(req, res, user)) return;
+
+    const rawStatus = String(req.body?.status || '').toLowerCase().trim();
+    if (!['active', 'suspend', 'suspended', 'non_active', 'nonactive', 'non-active', 'inactive'].includes(rawStatus)) {
+      return fail(res, 'Status tidak valid. Pilih active, suspend, atau non_active.', 422);
+    }
+    const nextStatus = normalizeUserStatus(rawStatus);
+    const now = new Date().toISOString();
+    const effect = applyUserStatusSideEffects(user, nextStatus, now);
+    user.updated_at = now;
+
+    const msg =
+      nextStatus === 'suspend'
+        ? `User disuspend. ${effect.suspendedAccesses} akses program aktif dicabut sementara.`
+        : nextStatus === 'non_active'
+          ? 'Status user diubah menjadi Non Active.'
+          : effect.restoredAccesses > 0
+            ? `User diaktifkan kembali. ${effect.restoredAccesses} akses program dipulihkan.`
+            : 'Status user diubah menjadi Aktif.';
+
+    return ok(res, hydrateAdminUserDetail(user), msg, 200, { effect });
+  });
+
+  router.post('/admin/users/:id/verify', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const user = db.users.find((u) => u.id === Number(req.params.id) && u.row_status !== -1);
+    if (!user) return fail(res, 'User tidak ditemukan', 404);
+    if (!assertUserBranchAccess(req, res, user)) return;
+
+    const nextVerified =
+      req.body?.is_verified !== undefined
+        ? Boolean(req.body.is_verified)
+        : !Boolean(user.is_verified || user.profile_verified_at);
+    const now = new Date().toISOString();
+    user.is_verified = nextVerified;
+    user.profile_verified_at = nextVerified ? now : null;
+    user.updated_at = now;
+
+    return ok(
+      res,
+      hydrateAdminUserDetail(user),
+      nextVerified
+        ? 'Profil user berhasil diverifikasi dan data tambahan telah dikunci.'
+        : 'Verifikasi user dibuka. User dapat kembali memperbarui data tambahan profil.'
+    );
+  });
+
+  router.post('/admin/users/:id/reset-password', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const user = db.users.find((u) => u.id === Number(req.params.id) && u.row_status !== -1);
+    if (!user) return fail(res, 'User tidak ditemukan', 404);
+    if (!assertUserBranchAccess(req, res, user)) return;
+
+    const useDefault = Boolean(req.body?.use_default);
+    const newPassword = useDefault ? '12345678' : String(req.body?.password || '');
+    if (newPassword.length < 8) {
+      return fail(res, 'Kata sandi baru minimal 8 karakter.', 422);
+    }
+    const now = new Date().toISOString();
+    user.password_hash = hashSecret(newPassword);
+    user.updated_at = now;
+    // Revoke existing sessions so user must re-login with new password
+    (db.tokens || []).forEach((tok) => {
+      if (tok.user_id === user.id && !tok.revoked_at) {
+        tok.revoked_at = now;
+      }
+    });
+
+    return ok(
+      res,
+      hydrateAdminUserDetail(user),
+      useDefault
+        ? 'Kata sandi user berhasil direset ke default (12345678).'
+        : 'Kata sandi user berhasil direset.'
+    );
   });
 
   router.delete('/admin/users/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
-    const user = db.users.find((u) => u.id === Number(req.params.id));
+    const user = db.users.find((u) => u.id === Number(req.params.id) && u.row_status !== -1);
     if (!user) return fail(res, 'User tidak ditemukan', 404);
+    if (!assertUserBranchAccess(req, res, user)) return;
+
+    const now = new Date().toISOString();
+    // Soft delete: preserve student program accesses, orders, and certificates
     user.row_status = -1;
-    return ok(res, null, 'User berhasil dihapus');
+    user.deleted_at = now;
+    user.updated_at = now;
+    (db.tokens || []).forEach((tok) => {
+      if (tok.user_id === user.id && !tok.revoked_at) {
+        tok.revoked_at = now;
+      }
+    });
+    return ok(res, null, 'User berhasil diarsipkan (soft delete). Riwayat program tetap tersimpan.');
   });
 
   // ---- Roles & Permissions ----
@@ -986,7 +1349,14 @@ export function createAdminRouter(db, auth, upload) {
 
   // ---- Programs Admin CRUD ----
   router.get('/admin/mentor-options', auth.requireAuth, auth.requireAdmin, (_req, res) => {
-    return ok(res, db.mentors.map((m) => ({ id: m.id, name: m.name, specialization: m.specialization })), 'Mentor options');
+    const activeMentors = (db.mentors || []).filter(
+      (m) => m.is_active !== false && m.row_status !== 0 && m.row_status !== -1
+    );
+    return ok(
+      res,
+      activeMentors.map((m) => ({ id: m.id, name: m.name, specialization: m.specialization })),
+      'Mentor options'
+    );
   });
 
   router.get('/admin/programs', auth.requireAuth, auth.requireAdmin, (req, res) => {
@@ -1725,12 +2095,14 @@ export function createAdminRouter(db, auth, upload) {
         .filter((r) => ['PENDING_ADMIN_REVIEW', 'PENDING_MENTOR_CONFIRMATION', 'BOOKED'].includes(r.status))
         .reduce((sum, r) => sum + Number(r.student_offered_fee || 0), 0),
     };
-    const mentors = (db.mentors || []).map((m) => ({
-      id: m.id,
-      name: m.name,
-      specialization: m.specialization || 'Pengajar A-Teams',
-      hourly_rate: Number(m.hourly_rate || 0),
-    }));
+    const mentors = (db.mentors || [])
+      .filter((m) => m.is_active !== false && m.row_status !== 0 && m.row_status !== -1)
+      .map((m) => ({
+        id: m.id,
+        name: m.name,
+        specialization: m.specialization || 'Pengajar A-Teams',
+        hourly_rate: Number(m.hourly_rate || 0),
+      }));
     return ok(res, { data: list, summary, mentors }, 'Antrean persetujuan booking berhasil dimuat');
   });
 
@@ -1909,14 +2281,438 @@ export function createAdminRouter(db, auth, upload) {
   });
 
   // ---- Learning & Curriculum ----
-  router.get('/learning/mentors', auth.requireAuth, auth.requireAdmin, (_req, res) => ok(res, db.mentors, 'Mentors retrieved'));
-  router.get('/learning/mentor-candidates', auth.requireAuth, auth.requireAdmin, (_req, res) => {
-    return ok(res, db.users.filter((u) => u.row_status !== -1).map((u) => sanitizeAdminUser(u, db)), 'Candidates');
+  function resolveMentorTopics(mentor) {
+    const allTopics = Array.isArray(db.learningTopics) ? db.learningTopics : [];
+    const topicIds = Array.isArray(mentor.topic_ids) ? mentor.topic_ids.map(Number) : [];
+    if (topicIds.length > 0) {
+      return topicIds
+        .map((tid) => allTopics.find((t) => Number(t.id) === tid))
+        .filter(Boolean)
+        .map((t) => ({ id: t.id, code: t.code, name: t.name, group: t.group || null }));
+    }
+    const fallbackNames = String(mentor.learning_topic || mentor.specialization || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return fallbackNames.map((nm, idx) => {
+      const matched = allTopics.find((t) => t.name.toLowerCase() === nm.toLowerCase());
+      return matched
+        ? { id: matched.id, code: matched.code, name: matched.name, group: matched.group || null }
+        : { id: -(idx + 1), code: nm.toLowerCase().replace(/\s+/g, '-'), name: nm, group: null };
+    });
+  }
+
+  function getMentorWithdrawalChannels(userId) {
+    const map = new Map();
+    (db.withdrawalChannels || [])
+      .filter((c) => Number(c.user_id) === Number(userId))
+      .forEach((c) => {
+        const key = `${String(c.bank_name || '').toLowerCase()}|${String(c.bank_account_number || '').trim()}`;
+        map.set(key, {
+          id: c.id,
+          bank_name: c.bank_name,
+          bank_account_number: c.bank_account_number,
+          bank_account_name: c.bank_account_name,
+          is_primary: Boolean(c.is_primary),
+          source: c.source || 'settings',
+          updated_at: c.updated_at || c.created_at || null,
+        });
+      });
+
+    // Also include any distinct bank accounts previously used in finance withdrawals
+    (db.withdrawals || [])
+      .filter((w) => Number(w.user_id) === Number(userId) && w.bank_name && w.bank_account_number)
+      .forEach((w) => {
+        const key = `${String(w.bank_name).toLowerCase()}|${String(w.bank_account_number).trim()}`;
+        if (!map.has(key)) {
+          map.set(key, {
+            id: -Number(w.id),
+            bank_name: w.bank_name,
+            bank_account_number: w.bank_account_number,
+            bank_account_name: w.bank_account_name,
+            is_primary: map.size === 0,
+            source: 'wallet_withdraw',
+            updated_at: w.updated_at || w.created_at || null,
+          });
+        }
+      });
+
+    return Array.from(map.values()).sort(
+      (a, b) =>
+        Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)) ||
+        String(b.updated_at || '').localeCompare(String(a.updated_at || ''))
+    );
+  }
+
+  function hydrateMentor(mentor) {
+    const user = db.users.find((u) => Number(u.id) === Number(mentor.user_id)) || null;
+    const profile = user ? db.userProfiles.find((p) => Number(p.user_id) === Number(user.id)) || null : null;
+    const branchId = mentor.branch_id ?? user?.branch_id ?? null;
+    const branch = branchId ? db.branches.find((b) => Number(b.id) === Number(branchId)) || null : null;
+    const learningTopics = resolveMentorTopics(mentor);
+    const isActive = mentor.is_active !== false && mentor.row_status !== 0 && mentor.row_status !== -1;
+    const userWithdrawals = (db.withdrawals || []).filter((w) => Number(w.user_id) === Number(mentor.user_id));
+    const sessionsCount = (db.mentorSessionLogs || []).filter((l) => Number(l.mentor_id) === Number(mentor.id)).length;
+    const phone = user?.phone || profile?.phone || mentor.phone || null;
+
+    return {
+      id: mentor.id,
+      user_id: mentor.user_id,
+      branch_id: branchId,
+      name: user?.name || mentor.name || 'Mentor',
+      email: user?.email || mentor.email || '',
+      phone,
+      topic_ids: Array.isArray(mentor.topic_ids)
+        ? mentor.topic_ids.map(Number)
+        : learningTopics.filter((t) => t.id > 0).map((t) => t.id),
+      learning_topics: learningTopics,
+      learning_topic: learningTopics.map((t) => t.name).join(', ') || mentor.learning_topic || '',
+      specialization: learningTopics.map((t) => t.name).join(', ') || mentor.specialization || '',
+      bio: mentor.bio || '',
+      experience_years: Number(mentor.experience_years || 0),
+      cv_url: mentor.cv_url || null,
+      employment_type: mentor.employment_type || 'mentor_harian',
+      hourly_rate: Number(mentor.hourly_rate || 0),
+      is_active: isActive,
+      status: isActive ? 'active' : 'inactive',
+      row_status: mentor.row_status ?? (isActive ? 1 : 0),
+      branch: branch ? { id: branch.id, name: branch.name, code: branch.code } : null,
+      user: user
+        ? {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            phone,
+            avatar_url: user.avatar_url || null,
+            branch_id: user.branch_id ?? null,
+            status: user.status || 'active',
+          }
+        : {
+            id: mentor.user_id,
+            name: mentor.name || 'Mentor',
+            email: mentor.email || '',
+            phone,
+          },
+      withdrawal_channels: getMentorWithdrawalChannels(mentor.user_id),
+      withdrawals_count: userWithdrawals.length,
+      pending_withdrawals_count: userWithdrawals.filter((w) => w.status === 'pending').length,
+      sessions_count: sessionsCount,
+      created_at: mentor.created_at || null,
+      updated_at: mentor.updated_at || null,
+    };
+  }
+
+  // ---- Learning Topics CRUD (parent menu: Materials → Learning Topic) ----
+  router.get('/learning/topics', auth.requireAuth, (req, res) => {
+    if (!Array.isArray(db.learningTopics)) db.learningTopics = [];
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const includeInactive = req.query.include_inactive === 'true' || req.query.include_inactive === '1';
+    let list = db.learningTopics.filter((t) => includeInactive || t.is_active !== false);
+    if (search) {
+      list = list.filter((t) =>
+        `${t.name || ''} ${t.code || ''} ${t.group || ''} ${t.description || ''}`
+          .toLowerCase()
+          .includes(search)
+      );
+    }
+    list = [...list].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || String(a.name).localeCompare(String(b.name), 'id'));
+    return ok(res, list, 'Learning topics retrieved');
   });
+
+  router.post('/learning/topics', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    if (!Array.isArray(db.learningTopics)) db.learningTopics = [];
+    const name = String(req.body?.name || '').trim();
+    if (!name) return fail(res, 'Nama Learning Topic wajib diisi.', 422);
+    const rawCode = String(req.body?.code || name)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (db.learningTopics.some((t) => t.code === rawCode)) {
+      return fail(res, 'Kode Learning Topic sudah digunakan.', 422);
+    }
+    const topic = {
+      id: nextId(db.learningTopics),
+      code: rawCode || `topic-${Date.now()}`,
+      name,
+      group: String(req.body?.group || 'Umum').trim() || 'Umum',
+      description: req.body?.description ? String(req.body.description).trim() : null,
+      sort_order: Number(req.body?.sort_order ?? db.learningTopics.length + 1),
+      is_active: req.body?.is_active !== false,
+    };
+    db.learningTopics.push(topic);
+    return ok(res, topic, 'Learning Topic berhasil ditambahkan', 201);
+  });
+
+  router.put('/learning/topics/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const topic = (db.learningTopics || []).find((t) => Number(t.id) === Number(req.params.id));
+    if (!topic) return fail(res, 'Learning Topic tidak ditemukan', 404);
+    if (req.body?.name !== undefined) {
+      const nextName = String(req.body.name).trim();
+      if (!nextName) return fail(res, 'Nama Learning Topic wajib diisi.', 422);
+      topic.name = nextName;
+    }
+    if (req.body?.group !== undefined) topic.group = String(req.body.group || 'Umum').trim() || 'Umum';
+    if (req.body?.description !== undefined) topic.description = req.body.description ? String(req.body.description).trim() : null;
+    if (req.body?.sort_order !== undefined) topic.sort_order = Number(req.body.sort_order) || 0;
+    if (req.body?.is_active !== undefined) topic.is_active = Boolean(req.body.is_active);
+    return ok(res, topic, 'Learning Topic berhasil diperbarui');
+  });
+
+  router.delete('/learning/topics/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const topic = (db.learningTopics || []).find((t) => Number(t.id) === Number(req.params.id));
+    if (!topic) return fail(res, 'Learning Topic tidak ditemukan', 404);
+    topic.is_active = false;
+    return ok(res, topic, 'Learning Topic dinonaktifkan');
+  });
+
+  // ---- Mentors Admin CRUD (branch-scoped, no KPI required) ----
+  router.get('/learning/mentors', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const scopedBranchId = getBranchFilter(req.user);
+    const hasPagination = req.query.page !== undefined || req.query.per_page !== undefined || req.query.limit !== undefined;
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const statusFilter = String(req.query.status || 'all').toLowerCase();
+    const topicIdFilter = req.query.topic_id && req.query.topic_id !== 'all' ? Number(req.query.topic_id) : null;
+    const branchQuery = req.query.branch_id && req.query.branch_id !== 'all' ? Number(req.query.branch_id) : null;
+    const sortBy = String(req.query.sort || 'id_asc');
+
+    let list = (db.mentors || [])
+      .filter((m) => m.row_status !== -1)
+      .map((m) => hydrateMentor(m));
+
+    if (scopedBranchId) {
+      list = list.filter((m) => Number(m.branch_id) === Number(scopedBranchId));
+    } else if (branchQuery) {
+      list = list.filter((m) => Number(m.branch_id) === branchQuery);
+    }
+
+    if (statusFilter === 'active') {
+      list = list.filter((m) => m.is_active);
+    } else if (statusFilter === 'inactive') {
+      list = list.filter((m) => !m.is_active);
+    }
+
+    if (topicIdFilter) {
+      list = list.filter((m) => m.topic_ids.includes(topicIdFilter));
+    }
+
+    if (search) {
+      list = list.filter((m) => {
+        const topicsText = m.learning_topics.map((t) => t.name).join(' ');
+        const haystack = `${m.name} ${m.email} ${m.phone || ''} ${topicsText} ${m.branch?.name || ''} ${m.bio || ''}`.toLowerCase();
+        return haystack.includes(search);
+      });
+    }
+
+    switch (sortBy) {
+      case 'name_asc':
+        list.sort((a, b) => a.name.localeCompare(b.name, 'id'));
+        break;
+      case 'name_desc':
+        list.sort((a, b) => b.name.localeCompare(a.name, 'id'));
+        break;
+      case 'newest':
+        list.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')) || b.id - a.id);
+        break;
+      case 'experience_desc':
+        list.sort((a, b) => b.experience_years - a.experience_years || a.name.localeCompare(b.name, 'id'));
+        break;
+      default:
+        list.sort((a, b) => a.id - b.id);
+        break;
+    }
+
+    if (!hasPagination) {
+      return ok(res, list, 'Mentors retrieved');
+    }
+
+    const paged = paginate(list, req.query);
+    return ok(
+      res,
+      {
+        ...paged,
+        scope: {
+          is_branch_scoped: Boolean(scopedBranchId),
+          branch_id: scopedBranchId || null,
+        },
+      },
+      'Mentors retrieved'
+    );
+  });
+
+  router.get('/learning/mentors/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const mentor = (db.mentors || []).find((m) => Number(m.id) === Number(req.params.id) && m.row_status !== -1);
+    if (!mentor) return fail(res, 'Mentor tidak ditemukan', 404);
+    const hydrated = hydrateMentor(mentor);
+    const scopedBranchId = getBranchFilter(req.user);
+    if (scopedBranchId && Number(hydrated.branch_id) !== Number(scopedBranchId)) {
+      return fail(res, 'Anda tidak memiliki akses ke mentor di cabang lain.', 403);
+    }
+    const withdrawals = (db.withdrawals || [])
+      .filter((w) => Number(w.user_id) === Number(mentor.user_id))
+      .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      .slice(0, 10)
+      .map((w) => ({
+        id: w.id,
+        bank_name: w.bank_name,
+        bank_account_number: w.bank_account_number,
+        bank_account_name: w.bank_account_name,
+        amount: Number(w.amount || 0),
+        status: w.status,
+        transfer_reference: w.transfer_reference || null,
+        created_at: w.created_at || null,
+      }));
+    const sessionLogs = (db.mentorSessionLogs || [])
+      .filter((l) => Number(l.mentor_id) === Number(mentor.id))
+      .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      .slice(0, 10);
+
+    return ok(
+      res,
+      {
+        ...hydrated,
+        recent_withdrawals: withdrawals,
+        recent_sessions: sessionLogs,
+      },
+      'Detail mentor berhasil dimuat'
+    );
+  });
+
+  router.get('/learning/mentor-candidates', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const scopedBranchId = getBranchFilter(req.user);
+    const registeredUserIds = new Set(
+      (db.mentors || []).filter((m) => m.row_status !== -1).map((m) => Number(m.user_id))
+    );
+    const list = db.users
+      .filter((u) => u.row_status !== -1 && !registeredUserIds.has(Number(u.id)))
+      .filter((u) => !scopedBranchId || Number(u.branch_id) === Number(scopedBranchId))
+      .map((u) => sanitizeAdminUser(u, db));
+    return ok(res, list, 'Candidates');
+  });
+
+  router.post('/learning/mentors', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const scopedBranchId = getBranchFilter(req.user);
+    const userId = Number(req.body?.user_id);
+    if (!userId) return fail(res, 'Pilih user terlebih dahulu.', 422);
+    const user = db.users.find((u) => Number(u.id) === userId && u.row_status !== -1);
+    if (!user) return fail(res, 'User tidak ditemukan.', 404);
+    if (scopedBranchId && Number(user.branch_id) !== Number(scopedBranchId)) {
+      return fail(res, 'Anda hanya dapat menambahkan mentor dari cabang Anda.', 403);
+    }
+    const existing = (db.mentors || []).find((m) => Number(m.user_id) === userId && m.row_status !== -1);
+    if (existing) return fail(res, 'User ini sudah terdaftar sebagai mentor.', 422);
+
+    const topicIds = Array.isArray(req.body?.topic_ids)
+      ? req.body.topic_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+      : [];
+    const topicNames = topicIds
+      .map((tid) => (db.learningTopics || []).find((t) => Number(t.id) === tid)?.name)
+      .filter(Boolean);
+    const isActive = req.body?.is_active !== false;
+    const branchId = scopedBranchId || (req.body?.branch_id ? Number(req.body.branch_id) : user.branch_id || 1);
+    const now = new Date().toISOString();
+
+    const mentor = {
+      id: nextId(db.mentors),
+      user_id: user.id,
+      branch_id: branchId,
+      name: user.name,
+      email: user.email,
+      topic_ids: topicIds,
+      specialization: topicNames.join(', ') || String(req.body?.specialization || '').trim(),
+      learning_topic: topicNames.join(', ') || String(req.body?.learning_topic || '').trim(),
+      bio: String(req.body?.bio || '').trim(),
+      experience_years: Math.max(0, Number(req.body?.experience_years) || 0),
+      cv_url: req.body?.cv_url ? String(req.body.cv_url).trim() : null,
+      employment_type: String(req.body?.employment_type || 'mentor_harian'),
+      hourly_rate: Number(req.body?.hourly_rate) || 125000,
+      is_active: isActive,
+      row_status: isActive ? 1 : 0,
+      created_at: now,
+      updated_at: now,
+    };
+    db.mentors.unshift(mentor);
+    if (!Array.isArray(user.roles)) user.roles = [];
+    if (!user.roles.includes('mentor')) user.roles.push('mentor');
+
+    return ok(res, hydrateMentor(mentor), 'Mentor berhasil ditambahkan', 201);
+  });
+
+  router.put('/learning/mentors/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const mentor = (db.mentors || []).find((m) => Number(m.id) === Number(req.params.id) && m.row_status !== -1);
+    if (!mentor) return fail(res, 'Mentor tidak ditemukan', 404);
+    const scopedBranchId = getBranchFilter(req.user);
+    if (scopedBranchId && Number(mentor.branch_id) !== Number(scopedBranchId)) {
+      return fail(res, 'Anda tidak memiliki akses ke mentor di cabang lain.', 403);
+    }
+
+    if (Array.isArray(req.body?.topic_ids)) {
+      const topicIds = req.body.topic_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+      mentor.topic_ids = topicIds;
+      const topicNames = topicIds
+        .map((tid) => (db.learningTopics || []).find((t) => Number(t.id) === tid)?.name)
+        .filter(Boolean);
+      mentor.learning_topic = topicNames.join(', ');
+      mentor.specialization = topicNames.join(', ');
+    } else if (req.body?.specialization !== undefined) {
+      mentor.specialization = String(req.body.specialization).trim();
+    }
+
+    if (req.body?.bio !== undefined) mentor.bio = String(req.body.bio).trim();
+    if (req.body?.experience_years !== undefined) mentor.experience_years = Math.max(0, Number(req.body.experience_years) || 0);
+    if (req.body?.cv_url !== undefined) mentor.cv_url = req.body.cv_url ? String(req.body.cv_url).trim() : null;
+    if (req.body?.employment_type !== undefined) mentor.employment_type = String(req.body.employment_type);
+    if (!scopedBranchId && req.body?.branch_id !== undefined && req.body.branch_id !== null && req.body.branch_id !== '') {
+      mentor.branch_id = Number(req.body.branch_id);
+    }
+    if (req.body?.is_active !== undefined) {
+      mentor.is_active = Boolean(req.body.is_active);
+      mentor.row_status = mentor.is_active ? 1 : 0;
+    }
+    if (req.body?.phone !== undefined) {
+      const user = db.users.find((u) => Number(u.id) === Number(mentor.user_id));
+      if (user) user.phone = String(req.body.phone).trim() || null;
+      const profile = db.userProfiles.find((p) => Number(p.user_id) === Number(mentor.user_id));
+      if (profile) profile.phone = String(req.body.phone).trim() || null;
+    }
+    mentor.updated_at = new Date().toISOString();
+    return ok(res, hydrateMentor(mentor), 'Profil mentor berhasil diperbarui');
+  });
+
+  router.post('/learning/mentors/:id/status', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const mentor = (db.mentors || []).find((m) => Number(m.id) === Number(req.params.id) && m.row_status !== -1);
+    if (!mentor) return fail(res, 'Mentor tidak ditemukan', 404);
+    const scopedBranchId = getBranchFilter(req.user);
+    if (scopedBranchId && Number(mentor.branch_id) !== Number(scopedBranchId)) {
+      return fail(res, 'Anda tidak memiliki akses ke mentor di cabang lain.', 403);
+    }
+    const nextActive =
+      req.body?.is_active !== undefined
+        ? Boolean(req.body.is_active)
+        : String(req.body?.status || '').toLowerCase() === 'active';
+    mentor.is_active = nextActive;
+    mentor.row_status = nextActive ? 1 : 0;
+    mentor.updated_at = new Date().toISOString();
+    return ok(
+      res,
+      hydrateMentor(mentor),
+      nextActive
+        ? 'Mentor diaktifkan kembali dan tampil di pencarian mentor.'
+        : 'Mentor dinonaktifkan dan tidak lagi muncul di pencarian mentor.'
+    );
+  });
+
   router.delete('/learning/mentors/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
-    const idx = db.mentors.findIndex((m) => m.id === Number(req.params.id));
-    if (idx >= 0) db.mentors.splice(idx, 1);
-    return ok(res, null, 'Mentor dihapus');
+    const mentor = (db.mentors || []).find((m) => Number(m.id) === Number(req.params.id) && m.row_status !== -1);
+    if (!mentor) return fail(res, 'Mentor tidak ditemukan', 404);
+    const scopedBranchId = getBranchFilter(req.user);
+    if (scopedBranchId && Number(mentor.branch_id) !== Number(scopedBranchId)) {
+      return fail(res, 'Anda tidak memiliki akses ke mentor di cabang lain.', 403);
+    }
+    mentor.is_active = false;
+    mentor.row_status = -1;
+    mentor.updated_at = new Date().toISOString();
+    return ok(res, null, 'Mentor diarsipkan (soft delete)');
   });
 
   router.get('/learning/available-times', auth.requireAuth, auth.requireAdmin, (_req, res) => ok(res, db.availableTimes, 'Available times retrieved'));
@@ -2012,10 +2808,566 @@ export function createAdminRouter(db, auth, upload) {
   router.put('/cms/posts/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { const p = db.cmsPosts.find((x) => x.id === Number(req.params.id)); if (!p) return fail(res, 'Post tidak ditemukan', 404); safePatch(p, req.body, { id: p.id, updated_at: new Date().toISOString() }); return ok(res, p, 'Post diperbarui'); });
   router.delete('/cms/posts/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { const i = db.cmsPosts.findIndex((x) => x.id === Number(req.params.id)); if (i >= 0) db.cmsPosts.splice(i, 1); return ok(res, null, 'Post dihapus'); });
 
-  router.get('/cms/pages', auth.requireAuth, auth.requireAdmin, (_req, res) => ok(res, db.cmsPages, 'Pages retrieved'));
-  router.post('/cms/pages', auth.requireAuth, auth.requireAdmin, (req, res) => { const p = { id: nextId(db.cmsPages), slug: slugify(req.body?.title), created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...req.body }; db.cmsPages.unshift(p); return ok(res, p, 'Halaman dibuat', 201); });
-  router.put('/cms/pages/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { const p = db.cmsPages.find((x) => x.id === Number(req.params.id)); if (!p) return fail(res, 'Halaman tidak ditemukan', 404); safePatch(p, req.body, { id: p.id, updated_at: new Date().toISOString() }); return ok(res, p, 'Halaman diperbarui'); });
-  router.delete('/cms/pages/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { const i = db.cmsPages.findIndex((x) => x.id === Number(req.params.id)); if (i >= 0) db.cmsPages.splice(i, 1); return ok(res, null, 'Halaman dihapus'); });
+  const RESERVED_PAGE_SLUGS = new Set([
+    'achievements', 'admin', 'api', 'auth', 'become-mentor', 'branch',
+    'certificates', 'checkout', 'dashboard', 'exams', 'login', 'register',
+    'mission', 'missions', 'notifications', 'orders', 'points', 'profil',
+    'profile', 'programs', 'saldo-dan-points', 'settings', 'store',
+    'wallet', 'workspace', 'static', '_next', 'favicon.ico',
+  ]);
+
+  const sanitizeCmsContent = (raw) => {
+    let html = String(raw || '');
+    html = html.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
+    html = html.replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '');
+    html = html.replace(/<(iframe|object|embed|form|svg|math)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+    html = html.replace(/<(iframe|object|embed|form|svg|math|input|button|meta|link|base)\b[^>]*\/?>/gi, '');
+    html = html.replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+    html = html.replace(/\b(href|src)\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/gi, (match, attr, _full, q1, q2, unq) => {
+      const val = String(q1 ?? q2 ?? unq ?? '').trim();
+      const lower = val.toLowerCase();
+      if (lower.startsWith('javascript:') || lower.startsWith('vbscript:') || lower.startsWith('data:text/html')) {
+        return `${attr}="#"`;
+      }
+      if (
+        val.startsWith('/') ||
+        val.startsWith('#') ||
+        /^https?:\/\//i.test(val) ||
+        /^mailto:/i.test(val) ||
+        /^tel:/i.test(val)
+      ) {
+        return match;
+      }
+      return `${attr}="#"`;
+    });
+    return html;
+  };
+
+  const sanitizeLinkObject = (link, pages) => {
+    if (!link || typeof link !== 'object') return { label: '', source_type: 'route', page_id: null, url: '/' };
+    const label = String(link.label || '').trim().slice(0, 80);
+    const sourceType = ['content_page', 'route', 'external'].includes(link.source_type) ? link.source_type : 'route';
+    if (sourceType === 'content_page' && link.page_id) {
+      const foundPage = pages.find((pg) => Number(pg.id) === Number(link.page_id));
+      if (foundPage) {
+        return {
+          label: label || foundPage.title,
+          source_type: 'content_page',
+          page_id: foundPage.id,
+          url: `/${foundPage.slug}`,
+          page_title: foundPage.title,
+          page_status: foundPage.status,
+        };
+      }
+    }
+    const rawUrl = String(link.url || '').trim();
+    let safeUrl = '/';
+    if (rawUrl.startsWith('/') && !rawUrl.startsWith('//')) {
+      safeUrl = rawUrl;
+    } else if (rawUrl.startsWith('#')) {
+      safeUrl = rawUrl;
+    } else if (/^https?:\/\//i.test(rawUrl) || /^mailto:/i.test(rawUrl) || /^tel:/i.test(rawUrl)) {
+      safeUrl = rawUrl;
+    }
+    return {
+      label,
+      source_type: sourceType === 'content_page' ? 'route' : sourceType,
+      page_id: null,
+      url: safeUrl,
+    };
+  };
+
+  const ALLOWED_CONTENT_FORMATS = new Set(['auto', 'html', 'markdown', 'latex']);
+
+  const normalizeContentFormat = (val) => {
+    const raw = String(val || 'auto').toLowerCase();
+    return ALLOWED_CONTENT_FORMATS.has(raw) ? raw : 'auto';
+  };
+
+  const sanitizeAssetUrl = (raw, fallback = '') => {
+    const val = String(raw || '').trim();
+    if (!val) return fallback;
+    if (val.startsWith('/') && !val.startsWith('//')) return val;
+    if (/^https?:\/\//i.test(val)) return val;
+    return fallback;
+  };
+
+  const sanitizeSocialUrl = (raw) => {
+    const val = String(raw || '').trim();
+    if (!val) return '';
+    if (/^https?:\/\//i.test(val) || /^mailto:/i.test(val) || /^tel:/i.test(val)) return val;
+    return '';
+  };
+
+  const getPageLayoutUsages = (pageId) => {
+    const usages = [];
+    const sections = Array.isArray(db.landingLayout?.sections) ? db.landingLayout.sections : [];
+    for (const sec of sections) {
+      const d = sec.data || {};
+      if (sec.type === 'hero') {
+        if (Number(d.primary_cta?.page_id) === Number(pageId)) usages.push(`${sec.name} · Tombol Utama`);
+        if (Number(d.secondary_cta?.page_id) === Number(pageId)) usages.push(`${sec.name} · Tombol Sekunder`);
+        if (Number(d.secondary_cta_auth?.page_id) === Number(pageId)) usages.push(`${sec.name} · Tombol Member`);
+      } else if (sec.type === 'features' && Array.isArray(d.items)) {
+        d.items.forEach((it, idx) => {
+          if (Number(it.link?.page_id) === Number(pageId)) usages.push(`${sec.name} · Kartu #${idx + 1}`);
+        });
+      } else if (sec.type === 'featured_programs' || sec.type === 'exam_cta') {
+        if (Number(d.cta?.page_id) === Number(pageId)) usages.push(`${sec.name} · Tombol CTA`);
+      } else if (sec.type === 'content_showcase' && Array.isArray(d.page_ids)) {
+        if (d.page_ids.map(Number).includes(Number(pageId))) usages.push(`${sec.name} · Kartu Halaman`);
+      }
+    }
+    const footer = db.landingLayout?.footer || {};
+    if (Number(footer.cta_primary?.page_id) === Number(pageId)) usages.push('Footer · Tombol Utama');
+    if (Number(footer.cta_secondary?.page_id) === Number(pageId)) usages.push('Footer · Tombol Sekunder');
+    if (Array.isArray(footer.columns)) {
+      footer.columns.forEach((col) => {
+        (col.links || []).forEach((lnk) => {
+          if (Number(lnk?.page_id) === Number(pageId)) usages.push(`Footer · ${col.title}`);
+        });
+      });
+    }
+    if (Array.isArray(footer.bottom_links)) {
+      footer.bottom_links.forEach((lnk) => {
+        if (Number(lnk?.page_id) === Number(pageId)) usages.push('Footer · Tautan Bawah');
+      });
+    }
+    return usages;
+  };
+
+  const hydrateCmsPage = (page) => {
+    const author = db.users.find((u) => u.id === Number(page.author_id));
+    const usages = getPageLayoutUsages(page.id);
+    return {
+      ...page,
+      status: String(page.status || 'draft').toLowerCase() === 'published' ? 'published' : 'draft',
+      editor_mode: page.editor_mode === 'code' ? 'code' : 'visual',
+      content_format: normalizeContentFormat(page.content_format),
+      template: ['default', 'centered', 'full-width'].includes(page.template) ? page.template : 'centered',
+      show_in_footer: Boolean(page.show_in_footer),
+      public_url: `/${page.slug}`,
+      author: author ? { id: author.id, name: author.name } : { id: 1, name: 'Admin' },
+      layout_usages: usages,
+      used_in_layout_count: usages.length,
+    };
+  };
+
+  const hydrateBranding = (raw) => {
+    const b = raw || {};
+    return {
+      site_name: String(b.site_name || 'Arkanin').trim().slice(0, 60),
+      tagline: String(b.tagline || 'Platform Belajar Masa Depan').trim().slice(0, 140),
+      logo_url: sanitizeAssetUrl(b.logo_url, '/logo/arkanin-logo.png'),
+      favicon_url: sanitizeAssetUrl(b.favicon_url, '/favicon.ico'),
+      show_icon_bg: b.show_icon_bg !== false,
+    };
+  };
+
+  const hydrateFooter = (raw) => {
+    const f = raw || {};
+    const soc = f.social_links || {};
+    const columns = (Array.isArray(f.columns) ? f.columns : []).slice(0, 4).map((col, idx) => ({
+      id: String(col?.id || `col-${idx + 1}`),
+      title: String(col?.title || `Kolom ${idx + 1}`).trim().slice(0, 60),
+      links: (Array.isArray(col?.links) ? col.links : []).slice(0, 10).map((lnk) => sanitizeLinkObject(lnk, db.cmsPages)),
+    }));
+    const bottomLinks = (Array.isArray(f.bottom_links) ? f.bottom_links : [])
+      .slice(0, 8)
+      .map((lnk) => sanitizeLinkObject(lnk, db.cmsPages));
+
+    return {
+      show_cta_banner: f.show_cta_banner !== false,
+      cta_title: String(f.cta_title || 'Mulai Perjalanan Belajar Anda').trim().slice(0, 120),
+      cta_description: String(f.cta_description || '').trim().slice(0, 320),
+      cta_primary: sanitizeLinkObject(f.cta_primary, db.cmsPages),
+      cta_secondary: sanitizeLinkObject(f.cta_secondary, db.cmsPages),
+      description: String(f.description || '').trim().slice(0, 360),
+      phone: String(f.phone || '').trim().slice(0, 60),
+      email: String(f.email || '').trim().slice(0, 120),
+      address: String(f.address || '').trim().slice(0, 220),
+      copyright_text: String(f.copyright_text || 'Arkanin. Hak cipta dilindungi.').trim().slice(0, 160),
+      auto_include_footer_pages: f.auto_include_footer_pages !== false,
+      social_links: {
+        facebook: sanitizeSocialUrl(soc.facebook),
+        instagram: sanitizeSocialUrl(soc.instagram),
+        twitter: sanitizeSocialUrl(soc.twitter),
+        linkedin: sanitizeSocialUrl(soc.linkedin),
+        youtube: sanitizeSocialUrl(soc.youtube),
+        whatsapp: sanitizeSocialUrl(soc.whatsapp),
+      },
+      columns,
+      bottom_links: bottomLinks,
+    };
+  };
+
+  const hydrateAdminLandingLayout = (layoutObj) => {
+    const sections = [...(layoutObj?.sections || [])]
+      .sort((a, b) => Number(a.order || 0) - Number(b.order || 0))
+      .map((sec, idx) => {
+        const d = JSON.parse(JSON.stringify(sec.data || {}));
+        if (sec.type === 'hero') {
+          d.primary_cta = sanitizeLinkObject(d.primary_cta, db.cmsPages);
+          d.secondary_cta = sanitizeLinkObject(d.secondary_cta, db.cmsPages);
+          d.secondary_cta_auth = sanitizeLinkObject(d.secondary_cta_auth, db.cmsPages);
+        } else if (sec.type === 'features' && Array.isArray(d.items)) {
+          d.items = d.items.map((it) => ({ ...it, link: sanitizeLinkObject(it.link, db.cmsPages) }));
+        } else if (sec.type === 'featured_programs' || sec.type === 'exam_cta') {
+          d.cta = sanitizeLinkObject(d.cta, db.cmsPages);
+        } else if (sec.type === 'content_showcase') {
+          const validIds = (Array.isArray(d.page_ids) ? d.page_ids : [])
+            .map(Number)
+            .filter((pid) => db.cmsPages.some((p) => Number(p.id) === pid));
+          d.page_ids = validIds;
+        } else if (sec.type === 'custom_code') {
+          d.html = String(d.html || '');
+          d.css = String(d.css || '');
+          d.js = String(d.js || '');
+          d.height_mode = d.height_mode === 'fixed' ? 'fixed' : 'auto';
+          d.min_height = Math.min(2000, Math.max(80, Number(d.min_height || 220)));
+        }
+        return {
+          ...sec,
+          enabled: sec.enabled !== false,
+          order: idx + 1,
+          data: d,
+        };
+      });
+
+    return {
+      updated_at: layoutObj?.updated_at || new Date().toISOString(),
+      updated_by: layoutObj?.updated_by || 'Admin',
+      branding: hydrateBranding(layoutObj?.branding || db.defaultLandingLayout?.branding),
+      footer: hydrateFooter(layoutObj?.footer || db.defaultLandingLayout?.footer),
+      sections,
+    };
+  };
+
+  router.get('/cms/pages', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const statusFilter = String(req.query.status || 'all').trim().toLowerCase();
+    const editorModeFilter = String(req.query.editor_mode || 'all').trim().toLowerCase();
+    const sortBy = String(req.query.sort || 'updated_desc').trim().toLowerCase();
+
+    let items = db.cmsPages.map(hydrateCmsPage);
+
+    if (search) {
+      items = items.filter((p) =>
+        [p.title, p.slug, p.excerpt || '', p.meta_title || '', p.author?.name || '']
+          .some((field) => String(field).toLowerCase().includes(search))
+      );
+    }
+    if (statusFilter === 'published' || statusFilter === 'draft') {
+      items = items.filter((p) => p.status === statusFilter);
+    }
+    if (editorModeFilter === 'visual' || editorModeFilter === 'code') {
+      items = items.filter((p) => p.editor_mode === editorModeFilter);
+    }
+
+    items.sort((a, b) => {
+      if (sortBy === 'title_asc') return a.title.localeCompare(b.title);
+      if (sortBy === 'title_desc') return b.title.localeCompare(a.title);
+      if (sortBy === 'created_desc') return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+      if (sortBy === 'usage_desc') return (b.used_in_layout_count || 0) - (a.used_in_layout_count || 0);
+      return new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime();
+    });
+
+    if (req.query.page !== undefined || req.query.per_page !== undefined) {
+      const result = paginate(items, req);
+      return ok(res, result.items, 'Pages retrieved', 200, { meta: result.meta });
+    }
+    return ok(res, items, 'Pages retrieved');
+  });
+
+  router.get('/cms/pages/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const p = db.cmsPages.find((x) => x.id === Number(req.params.id));
+    if (!p) return fail(res, 'Halaman tidak ditemukan', 404);
+    return ok(res, hydrateCmsPage(p), 'Detail halaman berhasil dimuat');
+  });
+
+  router.post('/cms/pages', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const title = String(req.body?.title || '').trim();
+    if (!title) return fail(res, 'Judul halaman wajib diisi.', 422);
+
+    const rawSlug = String(req.body?.slug || title).trim().toLowerCase();
+    const cleanSlug = slugify(rawSlug);
+    if (!cleanSlug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(cleanSlug)) {
+      return fail(res, 'Slug hanya boleh berisi huruf kecil, angka, dan tanda hubung (-).', 422);
+    }
+    if (RESERVED_PAGE_SLUGS.has(cleanSlug)) {
+      return fail(res, `Slug "/${cleanSlug}" dicadangkan oleh sistem. Gunakan slug lain.`, 422);
+    }
+    if (db.cmsPages.some((x) => String(x.slug).toLowerCase() === cleanSlug)) {
+      return fail(res, `Slug "/${cleanSlug}" sudah digunakan halaman lain.`, 422);
+    }
+
+    const now = new Date().toISOString();
+    const page = {
+      id: nextId(db.cmsPages),
+      title,
+      slug: cleanSlug,
+      excerpt: String(req.body?.excerpt || '').trim() || null,
+      content: sanitizeCmsContent(req.body?.content || ''),
+      status: String(req.body?.status || 'draft').toLowerCase() === 'published' ? 'published' : 'draft',
+      editor_mode: req.body?.editor_mode === 'code' ? 'code' : 'visual',
+      content_format: normalizeContentFormat(req.body?.content_format),
+      template: ['default', 'centered', 'full-width'].includes(req.body?.template) ? req.body.template : 'centered',
+      show_in_footer: Boolean(req.body?.show_in_footer),
+      author_id: req.user.id,
+      meta_title: String(req.body?.meta_title || '').trim() || null,
+      meta_description: String(req.body?.meta_description || '').trim() || null,
+      created_at: now,
+      updated_at: now,
+    };
+    db.cmsPages.unshift(page);
+    return ok(res, hydrateCmsPage(page), 'Halaman statis berhasil dibuat', 201);
+  });
+
+  router.put('/cms/pages/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const p = db.cmsPages.find((x) => x.id === Number(req.params.id));
+    if (!p) return fail(res, 'Halaman tidak ditemukan', 404);
+
+    if (req.body?.title !== undefined) {
+      const nextTitle = String(req.body.title || '').trim();
+      if (!nextTitle) return fail(res, 'Judul halaman wajib diisi.', 422);
+      p.title = nextTitle;
+    }
+
+    if (req.body?.slug !== undefined) {
+      const cleanSlug = slugify(String(req.body.slug || '').trim().toLowerCase());
+      if (!cleanSlug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(cleanSlug)) {
+        return fail(res, 'Slug hanya boleh berisi huruf kecil, angka, dan tanda hubung (-).', 422);
+      }
+      if (RESERVED_PAGE_SLUGS.has(cleanSlug)) {
+        return fail(res, `Slug "/${cleanSlug}" dicadangkan oleh sistem. Gunakan slug lain.`, 422);
+      }
+      if (db.cmsPages.some((x) => x.id !== p.id && String(x.slug).toLowerCase() === cleanSlug)) {
+        return fail(res, `Slug "/${cleanSlug}" sudah digunakan halaman lain.`, 422);
+      }
+      p.slug = cleanSlug;
+    }
+
+    if (req.body?.content !== undefined) p.content = sanitizeCmsContent(req.body.content);
+    if (req.body?.excerpt !== undefined) p.excerpt = String(req.body.excerpt || '').trim() || null;
+    if (req.body?.status !== undefined) {
+      p.status = String(req.body.status).toLowerCase() === 'published' ? 'published' : 'draft';
+    }
+    if (req.body?.editor_mode !== undefined) {
+      p.editor_mode = req.body.editor_mode === 'code' ? 'code' : 'visual';
+    }
+    if (req.body?.content_format !== undefined) {
+      p.content_format = normalizeContentFormat(req.body.content_format);
+    }
+    if (req.body?.template !== undefined && ['default', 'centered', 'full-width'].includes(req.body.template)) {
+      p.template = req.body.template;
+    }
+    if (req.body?.show_in_footer !== undefined) p.show_in_footer = Boolean(req.body.show_in_footer);
+    if (req.body?.meta_title !== undefined) p.meta_title = String(req.body.meta_title || '').trim() || null;
+    if (req.body?.meta_description !== undefined) p.meta_description = String(req.body.meta_description || '').trim() || null;
+    p.updated_at = new Date().toISOString();
+
+    return ok(res, hydrateCmsPage(p), 'Halaman statis berhasil diperbarui');
+  });
+
+  router.post('/cms/pages/:id/status', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const p = db.cmsPages.find((x) => x.id === Number(req.params.id));
+    if (!p) return fail(res, 'Halaman tidak ditemukan', 404);
+    const nextStatus = String(req.body?.status || '').toLowerCase();
+    p.status = nextStatus === 'published' ? 'published' : nextStatus === 'draft' ? 'draft' : (p.status === 'published' ? 'draft' : 'published');
+    p.updated_at = new Date().toISOString();
+    return ok(res, hydrateCmsPage(p), p.status === 'published' ? 'Halaman berhasil dipublikasikan' : 'Halaman dikembalikan ke Draft');
+  });
+
+  router.delete('/cms/pages/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    const i = db.cmsPages.findIndex((x) => x.id === id);
+    if (i < 0) return fail(res, 'Halaman tidak ditemukan', 404);
+    const [removed] = db.cmsPages.splice(i, 1);
+
+    // Detach deleted page references cleanly from landingLayout & footer
+    if (Array.isArray(db.landingLayout?.sections)) {
+      for (const sec of db.landingLayout.sections) {
+        const d = sec.data || {};
+        ['primary_cta', 'secondary_cta', 'secondary_cta_auth', 'cta'].forEach((key) => {
+          if (Number(d[key]?.page_id) === id) {
+            d[key] = { label: d[key].label || 'Selengkapnya', source_type: 'route', page_id: null, url: '/' };
+          }
+        });
+        if (sec.type === 'features' && Array.isArray(d.items)) {
+          d.items = d.items.map((it) =>
+            Number(it.link?.page_id) === id
+              ? { ...it, link: { label: it.link?.label || '', source_type: 'route', page_id: null, url: '/' } }
+              : it
+          );
+        }
+        if (sec.type === 'content_showcase' && Array.isArray(d.page_ids)) {
+          d.page_ids = d.page_ids.filter((pid) => Number(pid) !== id);
+        }
+      }
+    }
+    const footer = db.landingLayout?.footer;
+    if (footer) {
+      ['cta_primary', 'cta_secondary'].forEach((key) => {
+        if (Number(footer[key]?.page_id) === id) {
+          footer[key] = { label: footer[key].label || 'Selengkapnya', source_type: 'route', page_id: null, url: '/' };
+        }
+      });
+      if (Array.isArray(footer.columns)) {
+        footer.columns.forEach((col) => {
+          col.links = (col.links || []).filter((lnk) => Number(lnk?.page_id) !== id);
+        });
+      }
+      if (Array.isArray(footer.bottom_links)) {
+        footer.bottom_links = footer.bottom_links.filter((lnk) => Number(lnk?.page_id) !== id);
+      }
+    }
+    return ok(res, { id: removed.id, slug: removed.slug }, 'Halaman berhasil dihapus');
+  });
+
+  // ---- Landing Page Layout Builder ----
+  router.get('/cms/landing-layout', auth.requireAuth, auth.requireAdmin, (_req, res) => {
+    const pagesSummary = db.cmsPages
+      .map((p) => ({
+        id: p.id,
+        title: p.title,
+        slug: p.slug,
+        status: String(p.status || 'draft').toLowerCase(),
+        excerpt: p.excerpt || '',
+        show_in_footer: Boolean(p.show_in_footer),
+        public_url: `/${p.slug}`,
+      }))
+      .sort((a, b) => a.title.localeCompare(b.title));
+
+    return ok(
+      res,
+      {
+        layout: hydrateAdminLandingLayout(db.landingLayout),
+        available_pages: pagesSummary,
+        reserved_routes: [
+          { label: 'Beranda', url: '/' },
+          { label: 'Katalog Program', url: '/programs' },
+          { label: 'Daftar Ujian CBT', url: '/exams' },
+          { label: 'Arkanin Store', url: '/store' },
+          { label: 'Daftar Akun', url: '/auth/register' },
+          { label: 'Masuk Akun', url: '/auth/login' },
+          { label: 'Daftar Jadi Mentor', url: '/become-mentor' },
+          { label: 'Pencapaian & Leaderboard', url: '/achievements' },
+          { label: 'Misi Belajar', url: '/missions' },
+          { label: 'Workspace Siswa', url: '/workspace' },
+          { label: 'Profil Saya', url: '/profile' },
+        ],
+      },
+      'Konfigurasi Layout Beranda berhasil dimuat'
+    );
+  });
+
+  router.put('/cms/landing-layout', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const incomingSections = req.body?.sections;
+    if (!Array.isArray(incomingSections)) {
+      return fail(res, 'Daftar seksi halaman beranda harus berupa array.', 422);
+    }
+
+    const allowedTypes = new Set([
+      'hero',
+      'features',
+      'featured_programs',
+      'exam_cta',
+      'benefits',
+      'content_showcase',
+      'custom_code',
+    ]);
+
+    const sanitizedSections = incomingSections
+      .filter((sec) => sec && typeof sec === 'object' && allowedTypes.has(sec.type))
+      .slice(0, 30)
+      .map((sec, idx) => {
+        const d = JSON.parse(JSON.stringify(sec.data || {}));
+
+        if (sec.type === 'hero') {
+          d.badge_text = String(d.badge_text || '').trim().slice(0, 80);
+          d.headline = String(d.headline || '').trim().slice(0, 140);
+          d.highlight_word = String(d.highlight_word || '').trim().slice(0, 60);
+          d.subheadline = String(d.subheadline || '').trim().slice(0, 320);
+          d.social_proof_text = String(d.social_proof_text || '').trim().slice(0, 100);
+          d.primary_cta = sanitizeLinkObject(d.primary_cta, db.cmsPages);
+          d.secondary_cta = sanitizeLinkObject(d.secondary_cta, db.cmsPages);
+          d.secondary_cta_auth = sanitizeLinkObject(d.secondary_cta_auth, db.cmsPages);
+        } else if (sec.type === 'features') {
+          d.items = (Array.isArray(d.items) ? d.items : []).slice(0, 6).map((it, i) => ({
+            id: String(it.id || `feat-${i + 1}`),
+            icon: String(it.icon || 'BookOpen'),
+            title: String(it.title || '').trim().slice(0, 80),
+            desc: String(it.desc || '').trim().slice(0, 220),
+            accent: ['chart-2', 'chart-3', 'chart-4', 'chart-5'].includes(it.accent) ? it.accent : 'chart-2',
+            link: sanitizeLinkObject(it.link, db.cmsPages),
+          }));
+        } else if (sec.type === 'featured_programs') {
+          d.title = String(d.title || 'Program Unggulan').trim().slice(0, 100);
+          d.subtitle = String(d.subtitle || '').trim().slice(0, 200);
+          d.limit = Math.min(8, Math.max(2, Number(d.limit || 4)));
+          d.cta = sanitizeLinkObject(d.cta, db.cmsPages);
+        } else if (sec.type === 'exam_cta') {
+          d.title = String(d.title || '').trim().slice(0, 120);
+          d.description = String(d.description || '').trim().slice(0, 320);
+          d.cta = sanitizeLinkObject(d.cta, db.cmsPages);
+        } else if (sec.type === 'benefits') {
+          d.title = String(d.title || '').trim().slice(0, 120);
+          d.items = (Array.isArray(d.items) ? d.items : [])
+            .map((txt) => String(txt || '').trim().slice(0, 140))
+            .filter(Boolean)
+            .slice(0, 10);
+          d.stats = (Array.isArray(d.stats) ? d.stats : []).slice(0, 4).map((st, i) => ({
+            id: String(st.id || `stat-${i + 1}`),
+            icon: String(st.icon || 'Star'),
+            value: String(st.value || '').trim().slice(0, 24),
+            label: String(st.label || '').trim().slice(0, 48),
+          }));
+        } else if (sec.type === 'content_showcase') {
+          d.title = String(d.title || 'Informasi Penting').trim().slice(0, 100);
+          d.subtitle = String(d.subtitle || '').trim().slice(0, 200);
+          d.page_ids = (Array.isArray(d.page_ids) ? d.page_ids : [])
+            .map(Number)
+            .filter((pid) => db.cmsPages.some((p) => Number(p.id) === pid));
+        } else if (sec.type === 'custom_code') {
+          // Stored for isolated sandboxed iframe rendering (no allow-same-origin)
+          d.html = String(d.html || '').slice(0, 80000);
+          d.css = String(d.css || '').slice(0, 40000);
+          d.js = String(d.js || '').slice(0, 40000);
+          d.height_mode = d.height_mode === 'fixed' ? 'fixed' : 'auto';
+          d.min_height = Math.min(2000, Math.max(80, Number(d.min_height || 220)));
+        }
+
+        return {
+          id: String(sec.id || `${sec.type}-${Date.now()}-${idx}`),
+          type: sec.type,
+          name: String(sec.name || sec.type).trim().slice(0, 80),
+          enabled: sec.enabled !== false,
+          order: idx + 1,
+          data: d,
+        };
+      });
+
+    db.landingLayout = {
+      updated_at: new Date().toISOString(),
+      updated_by: req.user.name || 'Admin',
+      branding: req.body?.branding
+        ? hydrateBranding(req.body.branding)
+        : hydrateBranding(db.landingLayout?.branding || db.defaultLandingLayout?.branding),
+      footer: req.body?.footer
+        ? hydrateFooter(req.body.footer)
+        : hydrateFooter(db.landingLayout?.footer || db.defaultLandingLayout?.footer),
+      sections: sanitizedSections,
+    };
+
+    return ok(res, hydrateAdminLandingLayout(db.landingLayout), 'Layout halaman beranda, identitas & footer berhasil disimpan');
+  });
+
+  router.post('/cms/landing-layout/reset', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    db.landingLayout = JSON.parse(JSON.stringify(db.defaultLandingLayout));
+    db.landingLayout.updated_at = new Date().toISOString();
+    db.landingLayout.updated_by = req.user.name || 'Admin';
+    return ok(res, hydrateAdminLandingLayout(db.landingLayout), 'Layout beranda dikembalikan ke pengaturan awal');
+  });
 
   // ---- CBT Assessment Admin ----
   router.get('/assessment/contexts', auth.requireAuth, auth.requireAdmin, (_req, res) => ok(res, db.assessmentContexts, 'Contexts retrieved'));

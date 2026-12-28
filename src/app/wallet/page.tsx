@@ -191,7 +191,15 @@ export default function WalletPage() {
     setLoading(true);
     try {
       const res = await apiClient.wallet.me();
-      if (res.data) setData(res.data);
+      if (res.data) {
+        setData(res.data);
+        const primaryChannel = res.data.primary_withdrawal_channel;
+        if (primaryChannel) {
+          setBankName((prev) => prev || primaryChannel.bank_name || '');
+          setAccountNumber((prev) => prev || primaryChannel.bank_account_number || '');
+          setAccountName((prev) => prev || primaryChannel.bank_account_name || '');
+        }
+      }
     } catch (err) {
       alertActions.error('Gagal memuat dompet', getErrorMessage(err));
     } finally {
@@ -1008,7 +1016,9 @@ export default function WalletPage() {
             </DialogTitle>
             <DialogDescription>
               Khusus akun Mentor. Saldo tersedia:{' '}
-              <strong>{formatRupiah(totalBalance)}</strong> (minimal Rp10.000).
+              <strong>{formatRupiah(totalBalance)}</strong> (minimal Rp10.000). Rekening yang Anda
+              gunakan akan tersimpan sebagai <strong>Withdrawal Channel</strong> (dapat juga diubah
+              di menu Pengaturan).
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 py-2 text-sm">

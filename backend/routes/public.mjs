@@ -1,5 +1,5 @@
 import express from 'express';
-import { fail, hashSecret, ok, userHasPermission, userIsSuperAdmin } from '../auth.mjs';
+import { fail, hashSecret, normalizeUserStatus, ok, userHasPermission, userIsSuperAdmin } from '../auth.mjs';
 import {
   computeRankInfo,
   ensureExpAccount,
@@ -1084,6 +1084,559 @@ export function createPublicRouter(db, auth) {
     order.refunded_at = now;
     order.updated_at = now;
     return ok(res, order, 'Pengajuan pengembalian pesanan Store berhasil dikirim');
+  });
+
+  // GET /public/users/:id/statistics (public parent-friendly report — ZERO private contact/address/financial data)
+  router.get('/public/users/:id/statistics', (req, res) => {
+    const userId = Number(req.params.id);
+    if (!Number.isFinite(userId) || userId <= 0) {
+      return fail(res, 'ID pengguna tidak valid.', 400);
+    }
+    const user = db.users.find((u) => u.id === userId && u.row_status !== -1);
+    if (!user) {
+      return fail(res, 'Laporan statistik pengguna tidak ditemukan.', 404);
+    }
+
+    const branch = user.branch_id
+      ? (db.branches || []).find((b) => b.id === user.branch_id && b.row_status !== -1) || null
+      : null;
+    const rawProfile = (db.userProfiles || []).find((p) => p.user_id === user.id) || null;
+    const mentorRecord = (db.mentors || []).find((m) => m.user_id === user.id) || null;
+    const isVerified = Boolean(user.is_verified || user.profile_verified_at);
+
+    const nameParts = String(user.name || '').trim().split(/\s+/).filter(Boolean);
+    const initials =
+      nameParts.length === 0
+        ? 'U'
+        : nameParts.length === 1
+          ? nameParts[0].slice(0, 2).toUpperCase()
+          : `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase();
+
+    const isMentorActive = Boolean(
+      mentorRecord && mentorRecord.is_active !== false && mentorRecord.row_status !== 0 && mentorRecord.row_status !== -1
+    );
+    const mentorTopicIds = mentorRecord && Array.isArray(mentorRecord.topic_ids)
+      ? mentorRecord.topic_ids.map(Number)
+      : [];
+    const mentorLearningTopics = isMentorActive
+      ? mentorTopicIds.length > 0
+        ? mentorTopicIds
+            .map((tid) => (db.learningTopics || []).find((t) => Number(t.id) === tid)?.name)
+            .filter(Boolean)
+        : String(mentorRecord.learning_topic || mentorRecord.specialization || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+      : [];
+
+    // STRICTLY safe public fields only (no email, phone, parent_name, parent_phone, address, maps_url, coordinates, house_photo_url, cv_url, withdrawal_channels)
+    const publicProfile = {
+      id: user.id,
+      name: user.name,
+      initials,
+      avatar_url: user.avatar_url || user.profile_image_url || null,
+      roles: Array.isArray(user.roles) ? user.roles : ['member'],
+      status: normalizeUserStatus(user.status),
+      is_verified: isVerified,
+      branch_name: branch?.name || null,
+      branch_city: branch?.city || null,
+      school_name: rawProfile?.school_name || null,
+      school_level: rawProfile?.school_level || null,
+      school_major: rawProfile?.school_major || null,
+      city: rawProfile?.city || null,
+      province: rawProfile?.province || null,
+      specialization: isMentorActive ? (mentorLearningTopics.join(', ') || mentorRecord?.specialization || null) : null,
+      mentor_public: isMentorActive
+        ? {
+            bio: mentorRecord?.bio || null,
+            experience_years: Number(mentorRecord?.experience_years || 0),
+            learning_topics: mentorLearningTopics,
+          }
+        : null,
+      joined_at: user.created_at || null,
+    };
+
+    // Programs & lesson completion progress
+    const userAccesses = (db.programAccesses || []).filter((a) => a.user_id === user.id);
+    const enrolledProgramIds = new Set(userAccesses.map((a) => a.program_id));
+    const completedLessonsByAccess = new Map();
+    const completedLessonItems = [];
+    (db.completedLessons || []).forEach((cl) => {
+      const acc = userAccesses.find((a) => a.id === cl.program_access_id);
+      if (!acc) return;
+      if (!completedLessonsByAccess.has(acc.id)) completedLessonsByAccess.set(acc.id, []);
+      completedLessonsByAccess.get(acc.id).push(cl);
+      completedLessonItems.push({ ...cl, program_id: acc.program_id });
+    });
+
+    let totalLessonsAll = 0;
+    let totalCompletedLessonsAll = 0;
+    const programs = userAccesses.map((acc) => {
+      const prog = (db.programs || []).find((p) => p.id === acc.program_id);
+      const progModules = (db.modules || []).filter((m) => m.program_id === acc.program_id);
+      const progLessons = progModules.flatMap((m) => m.lessons || []);
+      const completedForAccess = completedLessonsByAccess.get(acc.id) || [];
+      const totalLessons = progLessons.length;
+      const doneLessons =
+        String(acc.status || '').toUpperCase() === 'COMPLETED' && totalLessons > 0
+          ? totalLessons
+          : Math.min(completedForAccess.length, totalLessons);
+      totalLessonsAll += totalLessons;
+      totalCompletedLessonsAll += doneLessons;
+      const progressPercent =
+        String(acc.status || '').toUpperCase() === 'COMPLETED'
+          ? 100
+          : totalLessons > 0
+            ? Math.round((doneLessons / totalLessons) * 100)
+            : 0;
+
+      return {
+        access_id: acc.id,
+        program_id: acc.program_id,
+        title: prog?.title || prog?.name || `Program #${acc.program_id}`,
+        category: prog?.category || null,
+        mode: prog?.mode || null,
+        status: String(acc.status || 'ACTIVE').toUpperCase(),
+        progress_percent: progressPercent,
+        completed_lessons: doneLessons,
+        total_lessons: totalLessons,
+        starts_at: acc.starts_at || null,
+        ends_at: acc.ends_at || null,
+        last_accessed_at: acc.last_accessed_at || null,
+      };
+    });
+
+    // Sessions & attendance
+    const relevantSessions = (db.sessions || []).filter((s) => {
+      if (enrolledProgramIds.has(s.program_id)) return true;
+      if (mentorRecord && Array.isArray(s.mentor_assignments)) {
+        return s.mentor_assignments.some((ma) => ma.mentor_id === mentorRecord.id);
+      }
+      return false;
+    });
+
+    let attendedCount = 0;
+    const sessions = relevantSessions
+      .map((s) => {
+        const prog = (db.programs || []).find((p) => p.id === s.program_id);
+        const att = (db.attendances || []).find(
+          (t) => t.session_id === s.id && t.user_id === user.id
+        );
+        const attStatus = att?.status ? String(att.status).toUpperCase() : null;
+        if (attStatus && ['PRESENT', 'HADIR', 'ATTENDED', 'LATE'].includes(attStatus)) {
+          attendedCount += 1;
+        }
+        return {
+          id: s.id,
+          title: s.title || `Sesi #${s.id}`,
+          program_title: prog?.title || prog?.name || null,
+          starts_at: s.starts_at || null,
+          ends_at: s.ends_at || null,
+          mode: s.mode || null,
+          location: s.location || null,
+          status: String(s.status || 'SCHEDULED').toUpperCase(),
+          attendance_status: attStatus,
+          checked_in_at: att?.checked_in_at || att?.created_at || null,
+        };
+      })
+      .sort((a, b) => new Date(b.starts_at || 0).getTime() - new Date(a.starts_at || 0).getTime());
+
+    // Schedules / booking requests (no fee/margin/wallet data!)
+    const schedules = (db.bookingRequests || [])
+      .filter(
+        (b) =>
+          b.student_user_id === user.id ||
+          (mentorRecord && b.mentor_id === mentorRecord.id)
+      )
+      .map((b) => {
+        const prog = (db.programs || []).find((p) => p.id === b.program_id);
+        return {
+          id: b.id,
+          topic: b.topic || 'Sesi Belajar Terjadwal',
+          program_title: prog?.title || prog?.name || null,
+          requested_date: b.requested_date || null,
+          start_time: b.start_time || null,
+          end_time: b.end_time || null,
+          mode: b.mode || null,
+          location: b.location || null,
+          status: String(b.status || 'PENDING').toUpperCase(),
+          source_flow: b.source_flow || null,
+          created_at: b.created_at || null,
+        };
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.requested_date || b.created_at || 0).getTime() -
+          new Date(a.requested_date || a.created_at || 0).getTime()
+      );
+
+    // Exams / assessments (exclude proctor raw blur logs/sensitive internals)
+    const exams = (db.examAttempts || [])
+      .filter((ex) => ex.user_id === user.id)
+      .map((ex) => {
+        const pkg = (db.examPackages || []).find((p) => p.id === ex.package_id);
+        const isDone = Boolean(ex.submitted_at);
+        return {
+          id: ex.id,
+          title: pkg?.title || pkg?.name || `Paket Evaluasi #${ex.package_id || ex.id}`,
+          started_at: ex.started_at || null,
+          submitted_at: ex.submitted_at || null,
+          score_total: typeof ex.score_total === 'number' ? ex.score_total : null,
+          passed: Boolean(ex.passed),
+          status: isDone ? 'COMPLETED' : 'IN_PROGRESS',
+        };
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.submitted_at || b.started_at || 0).getTime() -
+          new Date(a.submitted_at || a.started_at || 0).getTime()
+      );
+
+    const scoredExams = exams.filter((ex) => typeof ex.score_total === 'number');
+    const avgExamScore =
+      scoredExams.length > 0
+        ? Math.round(scoredExams.reduce((sum, ex) => sum + Number(ex.score_total), 0) / scoredExams.length)
+        : null;
+
+    // Issued certificates (publicly verifiable)
+    const issuedCertificates = (db.certificates || [])
+      .filter((c) => c.user_id === user.id && c.status === 'issued' && !c.revoked_at)
+      .map((c) => ({
+        id: c.id,
+        certificate_number: c.certificate_number,
+        program_name: c.program_name,
+        batch_name: c.batch_name || null,
+        issued_at: c.issued_at || null,
+      }))
+      .sort((a, b) => new Date(b.issued_at || 0).getTime() - new Date(a.issued_at || 0).getTime());
+
+    // Gamification summary (safe public EXP / Rank / Streak)
+    const expAccount = ensureExpAccount(db, user.id);
+    const expTotal = Number(expAccount?.exp ?? expAccount?.total_exp ?? expAccount?.balance ?? 0);
+    const rankInfo = computeRankInfo(db, expTotal);
+    const streak = ensureStudyStreak(db, user.id);
+
+    // Unified activity log timeline (newest first)
+    const activityLogs = [];
+
+    programs.forEach((p) => {
+      if (p.last_accessed_at) {
+        activityLogs.push({
+          id: `prog-access-${p.access_id}`,
+          type: 'program',
+          title: `Mengakses program ${p.title}`,
+          subtitle: `Progres saat ini ${p.progress_percent}% (${p.completed_lessons}/${p.total_lessons} materi)`,
+          timestamp: p.last_accessed_at,
+        });
+      }
+    });
+
+    completedLessonItems.forEach((cl, idx) => {
+      const lesson = (db.modules || [])
+        .flatMap((m) => m.lessons || [])
+        .find((l) => l.id === cl.lesson_id);
+      activityLogs.push({
+        id: `lesson-${cl.program_access_id}-${cl.lesson_id}-${idx}`,
+        type: 'lesson',
+        title: `Menyelesaikan materi ${lesson?.title || `#${cl.lesson_id}`}`,
+        subtitle: lesson?.duration_minutes ? `Durasi estimasi ${lesson.duration_minutes} menit` : 'Materi belajar selesai',
+        timestamp: cl.completed_at,
+      });
+    });
+
+    sessions.forEach((s) => {
+      if (s.starts_at) {
+        activityLogs.push({
+          id: `session-${s.id}`,
+          type: 'session',
+          title: s.title,
+          subtitle: `${s.program_title || 'Sesi Kelas'} · ${s.attendance_status ? `Kehadiran: ${s.attendance_status}` : `Status: ${s.status}`}`,
+          timestamp: s.checked_in_at || s.starts_at,
+        });
+      }
+    });
+
+    schedules.forEach((sc) => {
+      activityLogs.push({
+        id: `schedule-${sc.id}`,
+        type: 'schedule',
+        title: `Jadwal: ${sc.topic}`,
+        subtitle: `${sc.requested_date || '-'} ${sc.start_time ? `(${sc.start_time}${sc.end_time ? `–${sc.end_time}` : ''})` : ''} · ${sc.status.replace(/_/g, ' ')}`,
+        timestamp: sc.created_at || (sc.requested_date ? `${sc.requested_date}T00:00:00.000Z` : null),
+      });
+    });
+
+    exams.forEach((ex) => {
+      activityLogs.push({
+        id: `exam-${ex.id}`,
+        type: 'exam',
+        title: `Evaluasi: ${ex.title}`,
+        subtitle:
+          ex.status === 'COMPLETED'
+            ? `Skor ${ex.score_total ?? '-'} · ${ex.passed ? 'Lulus' : 'Belum Lulus'}`
+            : 'Sedang dikerjakan',
+        timestamp: ex.submitted_at || ex.started_at,
+      });
+    });
+
+    issuedCertificates.forEach((cert) => {
+      activityLogs.push({
+        id: `cert-${cert.id}`,
+        type: 'certificate',
+        title: `Sertifikat diterbitkan: ${cert.program_name}`,
+        subtitle: `No. Seri ${cert.certificate_number}`,
+        timestamp: cert.issued_at,
+      });
+    });
+
+    (db.achievementLogs || [])
+      .filter((log) => log.user_id === user.id)
+      .forEach((log) => {
+        activityLogs.push({
+          id: `ach-${log.id}`,
+          type: 'achievement',
+          title: log.title,
+          subtitle: log.description || 'Pencapaian belajar',
+          timestamp: log.created_at,
+        });
+      });
+
+    activityLogs.sort(
+      (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+    );
+
+    const avgProgressPercent =
+      programs.length > 0
+        ? Math.round(programs.reduce((sum, p) => sum + p.progress_percent, 0) / programs.length)
+        : 0;
+
+    const attendanceRate =
+      sessions.length > 0 ? Math.round((attendedCount / sessions.length) * 100) : 0;
+
+    return ok(
+      res,
+      {
+        profile: publicProfile,
+        summary: {
+          total_programs: programs.length,
+          active_programs: programs.filter((p) => p.status === 'ACTIVE').length,
+          completed_programs: programs.filter((p) => p.status === 'COMPLETED').length,
+          avg_progress_percent: avgProgressPercent,
+          total_completed_lessons: totalCompletedLessonsAll,
+          total_lessons: totalLessonsAll,
+          total_sessions: sessions.length,
+          attended_sessions: attendedCount,
+          attendance_rate: attendanceRate,
+          total_bookings: schedules.length,
+          total_exams: exams.length,
+          passed_exams: exams.filter((e) => e.passed).length,
+          avg_exam_score: avgExamScore,
+          total_certificates: issuedCertificates.length,
+          exp_total: expTotal,
+          rank_title: rankInfo?.current_rank?.name || rankInfo?.current_rank?.title || rankInfo?.name || 'Learner',
+          current_streak_days: Number(streak?.current_streak || 0),
+        },
+        programs,
+        sessions,
+        schedules,
+        exams,
+        certificates: issuedCertificates,
+        activity_logs: activityLogs.slice(0, 30),
+        generated_at: new Date().toISOString(),
+      },
+      'Statistik publik pengguna berhasil dimuat'
+    );
+  });
+
+  // GET /public/pages (published static pages summary)
+  router.get('/public/pages', (_req, res) => {
+    const pages = (db.cmsPages || [])
+      .filter((p) => String(p.status || 'draft').toLowerCase() === 'published')
+      .map((p) => ({
+        id: p.id,
+        title: p.title,
+        slug: p.slug,
+        excerpt: p.excerpt || '',
+        meta_title: p.meta_title || p.title,
+        meta_description: p.meta_description || p.excerpt || '',
+        show_in_footer: Boolean(p.show_in_footer),
+        template: p.template || 'centered',
+        updated_at: p.updated_at || p.created_at,
+      }));
+    return ok(res, pages, 'Daftar halaman publik berhasil dimuat');
+  });
+
+  // GET /public/pages/:slug (single published static page)
+  router.get('/public/pages/:slug', (req, res) => {
+    const slug = String(req.params.slug || '').trim().toLowerCase();
+    const page = (db.cmsPages || []).find(
+      (p) => String(p.slug || '').toLowerCase() === slug && String(p.status || '').toLowerCase() === 'published'
+    );
+    if (!page) {
+      return fail(res, 'Halaman tidak ditemukan atau belum dipublikasikan.', 404);
+    }
+    const author = (db.users || []).find((u) => Number(u.id) === Number(page.author_id));
+    return ok(
+      res,
+      {
+        id: page.id,
+        title: page.title,
+        slug: page.slug,
+        excerpt: page.excerpt || '',
+        content: page.content || '',
+        content_format: ['auto', 'html', 'markdown', 'latex'].includes(page.content_format) ? page.content_format : 'auto',
+        template: ['default', 'centered', 'full-width'].includes(page.template) ? page.template : 'centered',
+        meta_title: page.meta_title || page.title,
+        meta_description: page.meta_description || page.excerpt || '',
+        author_name: author?.name || 'Tim Arkanin',
+        updated_at: page.updated_at || page.created_at,
+        created_at: page.created_at,
+      },
+      'Halaman statis berhasil dimuat'
+    );
+  });
+
+  // GET /public/landing-layout (active homepage layout + branding + footer with live resolved content_page URLs)
+  router.get('/public/landing-layout', (_req, res) => {
+    const publishedPages = (db.cmsPages || []).filter(
+      (p) => String(p.status || '').toLowerCase() === 'published'
+    );
+
+    const resolvePublicLink = (link) => {
+      if (!link || typeof link !== 'object') return null;
+      if (link.source_type === 'content_page' && link.page_id) {
+        const target = publishedPages.find((p) => Number(p.id) === Number(link.page_id));
+        if (!target) return null;
+        return {
+          label: String(link.label || target.title).trim(),
+          url: `/${target.slug}`,
+          source_type: 'content_page',
+          is_external: false,
+        };
+      }
+      const rawUrl = String(link.url || '/').trim();
+      const isExternal = /^https?:\/\//i.test(rawUrl);
+      const safe =
+        rawUrl.startsWith('/') && !rawUrl.startsWith('//')
+          ? rawUrl
+          : rawUrl.startsWith('#') || isExternal || /^mailto:/i.test(rawUrl) || /^tel:/i.test(rawUrl)
+            ? rawUrl
+            : '/';
+      return {
+        label: String(link.label || '').trim(),
+        url: safe,
+        source_type: isExternal ? 'external' : 'route',
+        is_external: isExternal,
+      };
+    };
+
+    const sanitizeAsset = (raw, fallback) => {
+      const val = String(raw || '').trim();
+      if (!val) return fallback;
+      if (val.startsWith('/') && !val.startsWith('//')) return val;
+      if (/^https?:\/\//i.test(val)) return val;
+      return fallback;
+    };
+
+    const rawBranding = db.landingLayout?.branding || db.defaultLandingLayout?.branding || {};
+    const branding = {
+      site_name: rawBranding.site_name || 'Arkanin',
+      tagline: rawBranding.tagline || 'Platform Belajar Masa Depan',
+      logo_url: sanitizeAsset(rawBranding.logo_url, '/logo/arkanin-logo.png'),
+      favicon_url: sanitizeAsset(rawBranding.favicon_url, '/favicon.ico'),
+      show_icon_bg: rawBranding.show_icon_bg !== false,
+    };
+
+    const rawFooter = db.landingLayout?.footer || db.defaultLandingLayout?.footer || {};
+    const resolvedBottomLinks = (Array.isArray(rawFooter.bottom_links) ? rawFooter.bottom_links : [])
+      .map(resolvePublicLink)
+      .filter(Boolean);
+    if (rawFooter.auto_include_footer_pages !== false) {
+      const existingUrls = new Set(resolvedBottomLinks.map((l) => l.url));
+      publishedPages
+        .filter((p) => p.show_in_footer)
+        .forEach((p) => {
+          const url = `/${p.slug}`;
+          if (!existingUrls.has(url)) {
+            resolvedBottomLinks.push({
+              label: p.meta_title ? p.meta_title.split('|')[0].trim() : p.title,
+              url,
+              source_type: 'content_page',
+              is_external: false,
+            });
+            existingUrls.add(url);
+          }
+        });
+    }
+
+    const footer = {
+      show_cta_banner: rawFooter.show_cta_banner !== false,
+      cta_title: rawFooter.cta_title || 'Mulai Perjalanan Belajar Anda',
+      cta_description: rawFooter.cta_description || '',
+      cta_primary: resolvePublicLink(rawFooter.cta_primary),
+      cta_secondary: resolvePublicLink(rawFooter.cta_secondary),
+      description: rawFooter.description || '',
+      phone: rawFooter.phone || '',
+      email: rawFooter.email || '',
+      address: rawFooter.address || '',
+      copyright_text: rawFooter.copyright_text || 'Arkanin. Hak cipta dilindungi.',
+      social_links: rawFooter.social_links || {},
+      columns: (Array.isArray(rawFooter.columns) ? rawFooter.columns : []).map((col) => ({
+        id: col.id,
+        title: col.title,
+        links: (Array.isArray(col.links) ? col.links : []).map(resolvePublicLink).filter(Boolean),
+      })),
+      bottom_links: resolvedBottomLinks,
+    };
+
+    const sections = [...(db.landingLayout?.sections || [])]
+      .filter((sec) => sec.enabled !== false)
+      .sort((a, b) => Number(a.order || 0) - Number(b.order || 0))
+      .map((sec) => {
+        const d = JSON.parse(JSON.stringify(sec.data || {}));
+        if (sec.type === 'hero') {
+          d.primary_cta = resolvePublicLink(d.primary_cta) || { label: 'Mulai Belajar', url: '/programs', source_type: 'route', is_external: false };
+          d.secondary_cta = resolvePublicLink(d.secondary_cta);
+          d.secondary_cta_auth = resolvePublicLink(d.secondary_cta_auth);
+        } else if (sec.type === 'features' && Array.isArray(d.items)) {
+          d.items = d.items.map((it) => ({
+            ...it,
+            link: it.link?.label ? resolvePublicLink(it.link) : null,
+          }));
+        } else if (sec.type === 'featured_programs' || sec.type === 'exam_cta') {
+          d.cta = resolvePublicLink(d.cta);
+        } else if (sec.type === 'content_showcase') {
+          d.pages = (Array.isArray(d.page_ids) ? d.page_ids : [])
+            .map((pid) => publishedPages.find((p) => Number(p.id) === Number(pid)))
+            .filter(Boolean)
+            .map((p) => ({
+              id: p.id,
+              title: p.title,
+              slug: p.slug,
+              excerpt: p.excerpt || '',
+              url: `/${p.slug}`,
+              updated_at: p.updated_at || p.created_at,
+            }));
+        }
+        return {
+          id: sec.id,
+          type: sec.type,
+          name: sec.name,
+          order: sec.order,
+          data: d,
+        };
+      });
+
+    return ok(
+      res,
+      {
+        updated_at: db.landingLayout?.updated_at || null,
+        branding,
+        footer,
+        sections,
+      },
+      'Layout halaman beranda berhasil dimuat'
+    );
   });
 
   return router;

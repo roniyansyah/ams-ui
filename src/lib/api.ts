@@ -520,6 +520,24 @@ export const apiClient = {
         total_pending_balance?: string;
         student_wallet: { id: number; balance: string; pending_balance: string };
         mentor_wallet: { id: number; balance: string; pending_balance: string };
+        withdrawal_channels?: Array<{
+          id: number;
+          bank_name: string;
+          bank_account_number: string;
+          bank_account_name: string;
+          is_primary: boolean;
+          source?: string;
+          updated_at?: string | null;
+        }>;
+        primary_withdrawal_channel?: {
+          id: number;
+          bank_name: string;
+          bank_account_number: string;
+          bank_account_name: string;
+          is_primary: boolean;
+          source?: string;
+          updated_at?: string | null;
+        } | null;
         recent_transactions: any[];
       }>>('/wallet/me');
       return response.data;
@@ -546,6 +564,28 @@ export const apiClient = {
     }) => {
       const response = await api.post<ApiResponse<any>>('/wallet/withdraw', payload);
       return response.data;
+    },
+    withdrawalChannels: {
+      list: async () => {
+        const response = await api.get<ApiResponse<Array<{
+          id: number;
+          bank_name: string;
+          bank_account_number: string;
+          bank_account_name: string;
+          is_primary: boolean;
+          source?: string;
+          updated_at?: string | null;
+        }>>>('/wallet/withdrawal-channels');
+        return response.data;
+      },
+      save: async (payload: {
+        bank_name: string;
+        bank_account_number: string;
+        bank_account_name: string;
+      }) => {
+        const response = await api.put<ApiResponse<any>>('/wallet/withdrawal-channel', payload);
+        return response.data;
+      },
     },
   },
 
@@ -710,16 +750,59 @@ export const apiClient = {
       },
     },
     pages: {
-      list: async (params?: { page?: number; limit?: number; per_page?: number; search?: string; status?: string }) => {
+      list: async (params?: {
+        page?: number;
+        limit?: number;
+        per_page?: number;
+        search?: string;
+        status?: string;
+        editor_mode?: string;
+        sort?: string;
+      }) => {
         const response = await api.get<ApiResponse<any>>('/cms/pages', { params });
         return response.data;
       },
-      create: async (payload: { title: string; content: string; status: string; meta_title?: string; meta_description?: string }) => {
+      detail: async (id: number) => {
+        const response = await api.get<ApiResponse<any>>(`/cms/pages/${id}`);
+        return response.data;
+      },
+      create: async (payload: {
+        title: string;
+        slug?: string;
+        excerpt?: string;
+        content: string;
+        status: string;
+        editor_mode?: 'visual' | 'code';
+        content_format?: 'auto' | 'html' | 'markdown' | 'latex';
+        template?: 'default' | 'centered' | 'full-width';
+        show_in_footer?: boolean;
+        meta_title?: string;
+        meta_description?: string;
+      }) => {
         const response = await api.post<ApiResponse<any>>('/cms/pages', payload);
         return response.data;
       },
-      update: async (id: number, payload: { title: string; content: string; status: string; meta_title?: string; meta_description?: string }) => {
+      update: async (
+        id: number,
+        payload: {
+          title?: string;
+          slug?: string;
+          excerpt?: string;
+          content?: string;
+          status?: string;
+          editor_mode?: 'visual' | 'code';
+          content_format?: 'auto' | 'html' | 'markdown' | 'latex';
+          template?: 'default' | 'centered' | 'full-width';
+          show_in_footer?: boolean;
+          meta_title?: string;
+          meta_description?: string;
+        }
+      ) => {
         const response = await api.put<ApiResponse<any>>(`/cms/pages/${id}`, payload);
+        return response.data;
+      },
+      updateStatus: async (id: number, status: 'published' | 'draft') => {
+        const response = await api.post<ApiResponse<any>>(`/cms/pages/${id}/status`, { status });
         return response.data;
       },
       remove: async (id: number) => {
@@ -727,13 +810,112 @@ export const apiClient = {
         return response.data;
       },
     },
+    landingLayout: {
+      get: async () => {
+        const response = await api.get<ApiResponse<any>>('/cms/landing-layout');
+        return response.data;
+      },
+      update: async (payload: { sections: any[]; branding?: any; footer?: any }) => {
+        const response = await api.put<ApiResponse<any>>('/cms/landing-layout', payload);
+        return response.data;
+      },
+      reset: async () => {
+        const response = await api.post<ApiResponse<any>>('/cms/landing-layout/reset');
+        return response.data;
+      },
+    },
   },
 
   // Learning endpoints
   learning: {
+    topics: {
+      list: async (params?: { search?: string; include_inactive?: boolean }) => {
+        const response = await api.get<ApiResponse<Array<{
+          id: number;
+          code: string;
+          name: string;
+          group?: string | null;
+          description?: string | null;
+          sort_order?: number;
+          is_active?: boolean;
+        }>>>('/learning/topics', { params });
+        return response.data;
+      },
+      create: async (payload: {
+        name: string;
+        code?: string;
+        group?: string;
+        description?: string | null;
+        sort_order?: number;
+        is_active?: boolean;
+      }) => {
+        const response = await api.post<ApiResponse<any>>('/learning/topics', payload);
+        return response.data;
+      },
+      update: async (id: number, payload: {
+        name?: string;
+        group?: string;
+        description?: string | null;
+        sort_order?: number;
+        is_active?: boolean;
+      }) => {
+        const response = await api.put<ApiResponse<any>>(`/learning/topics/${id}`, payload);
+        return response.data;
+      },
+      remove: async (id: number) => {
+        const response = await api.delete<ApiResponse<any>>(`/learning/topics/${id}`);
+        return response.data;
+      },
+    },
     mentors: {
-      list: async (params?: Record<string, unknown>) => {
+      list: async (params?: {
+        page?: number;
+        per_page?: number;
+        limit?: number;
+        search?: string;
+        status?: string;
+        topic_id?: number;
+        branch_id?: number;
+        sort?: string;
+      }) => {
         const response = await api.get<ApiResponse<any>>('/learning/mentors', { params });
+        return response.data;
+      },
+      get: async (id: number) => {
+        const response = await api.get<ApiResponse<any>>(`/learning/mentors/${id}`);
+        return response.data;
+      },
+      create: async (payload: {
+        user_id: number;
+        branch_id?: number | null;
+        topic_ids: number[];
+        bio?: string;
+        experience_years?: number;
+        cv_url?: string | null;
+        employment_type?: string;
+        is_active?: boolean;
+      }) => {
+        const response = await api.post<ApiResponse<any>>('/learning/mentors', payload);
+        return response.data;
+      },
+      update: async (id: number, payload: {
+        branch_id?: number | null;
+        topic_ids?: number[];
+        bio?: string;
+        experience_years?: number;
+        cv_url?: string | null;
+        employment_type?: string;
+        phone?: string | null;
+        is_active?: boolean;
+      }) => {
+        const response = await api.put<ApiResponse<any>>(`/learning/mentors/${id}`, payload);
+        return response.data;
+      },
+      updateStatus: async (id: number, isActive: boolean) => {
+        const response = await api.post<ApiResponse<any>>(`/learning/mentors/${id}/status`, {
+          is_active: isActive,
+          status: isActive ? 'active' : 'inactive',
+        });
         return response.data;
       },
       candidates: async () => {
@@ -741,6 +923,9 @@ export const apiClient = {
           id: number;
           name: string;
           email: string;
+          phone?: string | null;
+          branch_id?: number | null;
+          branch?: { id: number; name: string; code?: string } | null;
           roles: Array<{ id: number; name: string }>;
         }>>>('/learning/mentor-candidates');
         return response.data;
@@ -1341,7 +1526,19 @@ export const apiClient = {
       },
     },
     users: {
-      list: async (params?: { page?: number; limit?: number; per_page?: number; search?: string; role?: string; branch_id?: number; fields?: string }) => {
+      list: async (params?: {
+        page?: number;
+        limit?: number;
+        per_page?: number;
+        search?: string;
+        role?: string;
+        branch_id?: number;
+        status?: string;
+        verified?: string;
+        inactive_6m?: boolean | string;
+        sort?: string;
+        fields?: string;
+      }) => {
         const response = await api.get<ApiResponse<any>>('/admin/users', { params });
         return response.data;
       },
@@ -1355,6 +1552,18 @@ export const apiClient = {
       },
       update: async (id: number, payload: any) => {
         const response = await api.put<ApiResponse<any>>(`/admin/users/${id}`, payload);
+        return response.data;
+      },
+      updateStatus: async (id: number, status: 'active' | 'suspend' | 'non_active') => {
+        const response = await api.post<ApiResponse<any>>(`/admin/users/${id}/status`, { status });
+        return response.data;
+      },
+      updateVerify: async (id: number, is_verified?: boolean) => {
+        const response = await api.post<ApiResponse<any>>(`/admin/users/${id}/verify`, { is_verified });
+        return response.data;
+      },
+      resetPassword: async (id: number, payload: { use_default?: boolean; password?: string }) => {
+        const response = await api.post<ApiResponse<any>>(`/admin/users/${id}/reset-password`, payload);
         return response.data;
       },
       remove: async (id: number) => {
@@ -2320,6 +2529,32 @@ export const apiClient = {
     },
     executeAction: async (action: string) => {
       const response = await api.post<ApiResponse<any>>('/admin/database/execute', { action });
+      return response.data;
+    },
+  },
+
+  // Public Parent-Facing User Progress Statistics (no auth, no private contact fields)
+  publicUserStatistics: {
+    get: async (id: number | string) => {
+      const response = await api.get<ApiResponse<any>>(`/public/users/${id}/statistics`);
+      return response.data;
+    },
+  },
+
+  // Public Static Content Pages & Live Landing Layout (no auth)
+  publicPages: {
+    list: async () => {
+      const response = await api.get<ApiResponse<any[]>>('/public/pages');
+      return response.data;
+    },
+    getBySlug: async (slug: string) => {
+      const response = await api.get<ApiResponse<any>>(`/public/pages/${encodeURIComponent(slug)}`);
+      return response.data;
+    },
+  },
+  publicLandingLayout: {
+    get: async () => {
+      const response = await api.get<ApiResponse<any>>('/public/landing-layout');
       return response.data;
     },
   },

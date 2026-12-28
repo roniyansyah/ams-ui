@@ -15,15 +15,38 @@ Dokumentasi ini mencatat peningkatan antarmuka **mobile-first** pada modul **Adm
 
 ---
 
-## 2. Perubahan yang Diterapkan
+## 2. Audit Sifat Data (Statis vs Dinamis)
+
+| Bagian | Sifat Data | Sumber / Endpoint |
+| :--- | :---: | :--- |
+| Daftar Role & jumlah izin per role | **Dinamis** | `GET /api/v1/admin/roles` |
+| Total izin pembanding (`X/Y`) & persentase cakupan | **Dinamis** | `GET /api/v1/admin/permissions` (difilter per `guard_name`) |
+| Tambah Role baru | **Dinamis** | `POST /api/v1/admin/roles` |
+| Simpan perubahan izin role | **Dinamis** | `PUT /api/v1/admin/roles/:id` (`{ permissions: string[] }`) |
+| Status lipat kartu daftar role mobile (`isMobileRolesOpen`) | **Client State (UI lokal)** | `useState` di `RolesPermissions/view.tsx` |
+| Label, placeholder, tab `Akses Web` / `Akses API` | **Statis (UI)** | `RolesPermissions/view.tsx` |
+
+> Tidak ada perubahan pada `backend/*`, database, maupun `src/lib/api.ts`.
+
+---
+
+## 3. Perubahan yang Diterapkan
 
 ### `src/components/admin/views/RolesPermissions/view.tsx`
-- **Mobile Role Switcher Bar (`< md`)**:
-  - Tab platform **`Akses Web` / `Akses API`** berdampingan dengan tombol **`Daftar`**.
-  - Strip **pill horizontal** scrollable menampilkan nama role dan jumlah izin aktif sehingga pindah role cukup 1 ketuk.
-  - Tombol **`Daftar`** membuka dialog **Pilih Role** mobile-safe dengan kolom pencarian dan jumlah izin tiap role.
+- **Kartu `Daftar Role` Vertikal Collapsible Mobile (`< md`)**:
+  - Menggantikan strip pill horizontal scrollable (yang sebelumnya mudah memotong nama role panjang seperti `admin operasional` atau `admin kemitraan`) dengan kartu **`rounded-2xl border border-chart-2/30 bg-card`** yang seragam dengan `Ringkasan Akses` dan sidebar desktop.
+  - **Header kartu (`bg-chart-2/10`)**: tombol lipat/buka (`ChevronUp`/`ChevronDown`), ikon `Shield`, judul **`Daftar Role`**, badge jumlah role (`{guardRoles.length}`), serta tombol **`Semua`** untuk membuka dialog daftar penuh.
+  - **Mode terlipat**: menampilkan baris ringkas **role aktif** (ikon, nama lengkap, progress bar tipis, rasio `X/Y`, dan label **`Ganti`**) agar ruang vertikal layar maksimal saat mengatur checkbox permission.
+  - **Mode terbuka** *(default terbuka)*:
+    - Tab platform **`Akses Web` / `Akses API`** dan pencarian realtime **`Cari nama role...`** (dengan tombol reset `×`).
+    - Daftar **vertikal terstruktur** (`divide-y`, `max-h-60 overflow-y-auto`, tanpa scroll horizontal). Tiap baris menampilkan ikon role, nama role lengkap, progress bar cakupan izin (`bg-chart-3` penuh, `bg-chart-2` sebagian), badge **`X/Y`**, serta ikon centang (`Check`) pada role aktif.
+    - Baris ringkasan jumlah role di bawah daftar (`Menampilkan X dari Y role`).
+- **Dialog `Daftar Role` Layar Penuh Mobile**:
+  - Header bertema `bg-chart-2/10` konsisten dengan kartu utama.
+  - Dilengkapi tab **`Akses Web` / `Akses API`** di atas kolom pencarian.
+  - Menggunakan tampilan baris vertikal yang seragam (ikon role, nama, progress bar + persentase, badge `X/Y`, dan ikon centang aktif) serta footer jumlah role.
 - **Desktop Role Sidebar (`md+`)**:
-  - Tetap 2 kolom dengan sidebar **sticky**, kolom pencarian role, tab platform, dan badge jumlah izin.
+  - Tetap 2 kolom dengan sidebar **sticky**, kolom pencarian role, tab platform, dan badge jumlah izin (tidak diubah).
 - **Collapsible KPI Strip (`Ringkasan Akses`)**:
   - Menampilkan total role, izin aktif role terpilih, dan jumlah kategori menggunakan token warna Color Palette (`chart-2`, `chart-3`, `primary`).
 - **Ringkasan Role & Progress Bar**:
@@ -39,7 +62,7 @@ Dokumentasi ini mencatat peningkatan antarmuka **mobile-first** pada modul **Adm
   - Saat ada perubahan belum disimpan di mobile (`< sm`), muncul bilah mengambang di bawah layar dengan tombol **`Reset`** dan **`Simpan`**.
   - Setelah menambah role baru, role tersebut otomatis dipilih agar permission bisa langsung diatur.
 - **Dialog Mobile-Safe**:
-  - Dialog Tambah Role dan Pilih Role menggunakan `w-[calc(100vw-2rem)] max-h-[82dvh/85dvh] rounded-2xl`.
+  - Dialog Tambah Role dan Daftar Role menggunakan `w-[calc(100vw-2rem)] max-h-[85dvh] rounded-2xl`.
 
 ### `src/components/admin/views/RolesPermissions/form.tsx`
 - Dibungkus elemen `<form>` agar submit via keyboard `Enter` berjalan normal.
@@ -47,8 +70,16 @@ Dokumentasi ini mencatat peningkatan antarmuka **mobile-first** pada modul **Adm
 
 ---
 
-## 3. Kontrak API yang Digunakan (Tidak Berubah)
-- `GET /api/v1/admin/roles`
-- `GET /api/v1/admin/permissions`
-- `POST /api/v1/admin/roles`
-- `PUT /api/v1/admin/roles/:id` (`{ permissions: string[] }`)
+## 4. Kontrak API & Catatan Migrasi Backend Produksi (Laravel 11)
+Tidak ada perubahan rute, nama variabel kontrak, maupun skema backend:
+- `GET /api/v1/admin/roles` — daftar role beserta `guard_name` (`web` / `sanctum`) dan array `permissions`.
+- `GET /api/v1/admin/permissions` — daftar permission beserta `guard_name`.
+- `POST /api/v1/admin/roles` — membuat role baru (Spatie Permission).
+- `PUT /api/v1/admin/roles/:id` — menyinkronkan `{ permissions: string[] }` (`$role->syncPermissions(...)`).
+
+---
+
+## 5. Daftar File yang Diubah
+- **`src/components/admin/views/RolesPermissions/view.tsx`**
+- **`src/components/admin/views/RolesPermissions/form.tsx`**
+- **`roni-020-admin-roles.md`** *(dokumentasi gabungan)*

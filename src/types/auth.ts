@@ -44,6 +44,11 @@ export interface User {
   name: string;
   email: string;
   phone?: string;
+  status?: 'active' | 'suspend' | 'non_active' | string;
+  is_verified?: boolean;
+  profile_locked?: boolean;
+  profile_verified_at?: string | null;
+  last_login_at?: string | null;
   email_verified_at?: string;
   profile_image_url?: string;
   avatar_url?: string;

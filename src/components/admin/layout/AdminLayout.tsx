@@ -37,6 +37,7 @@ const CMSPostsView = lazyView(() => import('../views/CMSPosts/view'));
 const MentorsView = lazyView(() => import('../views/Mentors/view'));
 const ProgramsView = lazyView(() => import('../views/Programs/view'));
 const TagsView = lazyView(() => import('../views/Tags/view'));
+const LearningTopicsView = lazyView(() => import('../views/LearningTopics/view'));
 const ComponentsView = lazyView(() => import('../views/Components/view'));
 const ProgramContentView = lazyView(() => import('../views/ProgramContent/view'));
 const CurriculumBuilderView = lazyView(() => import('../views/CurriculumBuilder/view'));
@@ -70,8 +71,9 @@ const FinanceOrdersView = lazyView(() => import('../views/FinanceOrders/view'));
 const StoreCatalogView = lazyView(() => import('../views/StoreCatalog/view'));
 const StoreShipmentsView = lazyView(() => import('../views/StoreShipments/view'));
 const MediaLibraryView = lazyView(() => import('../views/MediaLibrary/view'));
+const ContentPagesView = lazyView(() => import('../views/ContentPages/view'));
+const LandingLayoutView = lazyView(() => import('../views/LandingLayout/view'));
 
-const CMSPagesView = () => <CMSPostsView resource="pages" />;
 const GeneralSettingsPlaceholder = () => <PlaceholderView title="General Settings" viewKey="settings" />;
 
 const ViewMap: Record<string, React.ComponentType<any>> = {
@@ -82,6 +84,7 @@ const ViewMap: Record<string, React.ComponentType<any>> = {
   'mentors': MentorsView,
   'programs': ProgramsView,
   'tags': TagsView,
+  'materials-learning-topics': LearningTopicsView,
   'components': ComponentsView,
   'media-library': MediaLibraryView,
   'program-content': ProgramContentView,
@@ -115,7 +118,8 @@ const ViewMap: Record<string, React.ComponentType<any>> = {
   'store-catalog': StoreCatalogView,
   'store-shipments': StoreShipmentsView,
   'roles': RolesPermissionsView,
-  'cms-pages': CMSPagesView,
+  'cms-pages': ContentPagesView,
+  'landing-layout': LandingLayoutView,
   'settings': GeneralSettingsPlaceholder,
 };
 

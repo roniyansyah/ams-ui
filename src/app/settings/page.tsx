@@ -28,6 +28,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Button } from '@/components/ui/button';
 import HelpCenter from '@/components/profile/HelpCenter';
 import PasswordForm from '@/components/profile/PasswordForm';
+import { MentorWithdrawalChannelSection } from '@/components/profile/MentorWithdrawalChannelSection';
 
 interface SectionItem {
   id: string;
@@ -441,6 +442,9 @@ function SettingsContent() {
             </div>
           </div>
         </section>
+
+        {/* Mentor Withdrawal Channel (rendered only for mentor accounts) */}
+        <MentorWithdrawalChannelSection />
 
         {/* Section 3: Help Center */}
         <section

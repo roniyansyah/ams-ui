@@ -7,6 +7,7 @@ export type AdminViewKey =
   | 'finance' 
   | 'cms-posts' 
   | 'cms-pages' 
+  | 'landing-layout'
   | 'mentors'
   | 'programs'
   | 'tags'
@@ -17,7 +18,9 @@ export type AdminViewKey =
   | 'roles'
   | 'settings'
   | 'colorpalette'
-  | 'consolidation';
+  | 'consolidation'
+  | 'schedule-available-time'
+  | 'materials-learning-topics';
 
 export interface AdminTab {
   id: string;
