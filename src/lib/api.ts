@@ -35,6 +35,15 @@ type ApiErrorResponse = ApiResponse & {
   error?: string;
 };
 
+type PaginatedApiResponse<T> = ApiResponse<T> & {
+  meta?: {
+    current_page: number;
+    last_page: number;
+    per_page: number;
+    total: number;
+  };
+};
+
 // Create axios instance
 export const api: AxiosInstance = axios.create({
   baseURL: `${normalizedApiUrl}/api/v1`,
@@ -1939,6 +1948,7 @@ export const apiClient = {
     // Question Bank (Layer 1 CBT)
     getQuestions: async (params?: {
       search?: string;
+      bank_id?: number;
       context_id?: number;
       difficulty?: string;
       type?: string;
@@ -1947,7 +1957,27 @@ export const apiClient = {
       limit?: number;
       per_page?: number;
     }) => {
-      const response = await api.get<ApiResponse<any>>('/assessment/questions', { params });
+      const response = await api.get<PaginatedApiResponse<any[]>>('/assessment/questions', { params });
+      return response.data;
+    },
+    getQuestionBanks: async (params?: { include_archived?: boolean }) => {
+      const response = await api.get<ApiResponse<Array<{ id: number; name: string; level: string; subject: string; row_status: number }>>>('/assessment/question-banks', { params });
+      return response.data;
+    },
+    createQuestionBank: async (data: { name: string; level: string; subject: string }) => {
+      const response = await api.post<ApiResponse<{ id: number; name: string; level: string; subject: string; row_status: number }>>('/assessment/question-banks', data);
+      return response.data;
+    },
+    updateQuestionBank: async (id: number, data: { name: string; level: string; subject: string }) => {
+      const response = await api.put<ApiResponse<{ id: number; name: string; level: string; subject: string; row_status: number }>>(`/assessment/question-banks/${id}`, data);
+      return response.data;
+    },
+    archiveQuestionBank: async (id: number) => {
+      const response = await api.delete<ApiResponse<null>>(`/assessment/question-banks/${id}`);
+      return response.data;
+    },
+    restoreQuestionBank: async (id: number) => {
+      const response = await api.post<ApiResponse<{ id: number; name: string; level: string; subject: string; row_status: number }>>(`/assessment/question-banks/${id}/restore`);
       return response.data;
     },
     getQuestion: async (id: number) => {

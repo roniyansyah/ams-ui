@@ -40,6 +40,12 @@ function formatFullDate(value?: string | null): string {
     : 'Belum dijadwalkan';
 }
 
+const componentRoutes: Record<string, (accessId: number) => string> = {
+  assessment: (accessId) => `/exams?program_access_id=${accessId}`,
+  meeting: () => '#next-session',
+  certificate: () => '#certificate',
+};
+
 export default function WorkspaceDetailPage() {
   const params = useParams<{ accessId: string }>();
   const accessId = Number(params.accessId);
@@ -332,7 +338,7 @@ export default function WorkspaceDetailPage() {
               if (component.code === 'assessment') {
                 return (
                   <Button asChild size="sm" className="h-8 rounded-lg text-xs font-medium">
-                    <Link href={`/exams?program_access_id=${access.id}`}>
+                    <Link href={componentRoutes.assessment(access.id)}>
                       Buka CBT
                       <ExternalLink className="ml-1.5 size-3" />
                     </Link>
@@ -358,10 +364,7 @@ export default function WorkspaceDetailPage() {
               if (component.code === 'certificate' && access.certificate) {
                 return (
                   <Button asChild variant="outline" size="sm" className="h-8 rounded-lg text-xs">
-                    <Link
-                      href={`/certificates/verify/${access.certificate.certificate_number}`}
-                      target="_blank"
-                    >
+                    <Link href={componentRoutes.certificate(access.id)}>
                       Lihat Sertifikat
                       <ExternalLink className="ml-1.5 size-3" />
                     </Link>
@@ -460,7 +463,7 @@ export default function WorkspaceDetailPage() {
                     </div>
                     <div className="min-w-0">
                       <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
-                        Sertifikat Kelulusan Terbit
+                        Sertifikat kelulusan Terbit
                       </p>
                       <p className="mt-0.5 break-all font-mono text-xs text-foreground">
                         {access.certificate.certificate_number}

@@ -35,7 +35,13 @@ import {
 import { AnimatePresence, motion } from 'framer-motion';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -46,7 +52,6 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { PageLoader } from '@/components/ui/loaders';
 import {
   Select,
   SelectContent,
@@ -56,6 +61,7 @@ import {
 } from '@/components/ui/select';
 import { ViewToggle, type ViewMode } from '@/components/ui/view-toggle';
 import { MentorHonorSection } from '@/components/wallet/MentorHonorSection';
+import { PageLoader } from '@/components/ui/loaders';
 import { apiClient } from '@/lib/api';
 import { getErrorMessage } from '@/lib/get-error-message';
 import {
@@ -141,7 +147,7 @@ function renderStatusIcon(status: WalletTxStatus) {
 }
 
 export default function WalletPage() {
-  const { user, isAuthenticated, isLoading: authLoading } = useAuthStore();
+  const { isAuthenticated, isLoading: authLoading, user } = useAuthStore();
   const [data, setData] = useState<WalletResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -348,7 +354,7 @@ export default function WalletPage() {
         tx.statusLabel,
         String(tx.amount),
         formatWalletDate(tx.createdAt),
-      ].some((h) => h.toLocaleLowerCase('id-ID').includes(normalizedSearch));
+      ].some((value) => value.toLocaleLowerCase('id-ID').includes(normalizedSearch));
     });
 
     return [...filtered].sort((a, b) => {
@@ -379,22 +385,9 @@ export default function WalletPage() {
     setPage(1);
   }, [search, categoryFilter, statusFilter, sortBy, perPage]);
 
-  const visiblePageNumbers = useMemo(() => {
-    const pages: number[] = [];
-    const windowStart = Math.max(1, safePage - 2);
-    const windowEnd = Math.min(totalPages, windowStart + 4);
-    for (let p = windowStart; p <= windowEnd; p += 1) {
-      pages.push(p);
-    }
-    return pages;
-  }, [safePage, totalPages]);
-
   const searchActive = Boolean(search.trim());
-  const filterActiveCount =
-    (categoryFilter !== 'all' ? 1 : 0) +
-    (statusFilter !== 'all' ? 1 : 0) +
-    (sortBy !== 'date_desc' ? 1 : 0);
-  const hasAnyFilter = searchActive || filterActiveCount > 0;
+  const hasAnyFilter =
+    searchActive || categoryFilter !== 'all' || statusFilter !== 'all' || sortBy !== 'date_desc';
 
   const resetAllFilters = () => {
     setSearch('');
@@ -456,14 +449,6 @@ export default function WalletPage() {
         <Button asChild>
           <Link href="/auth/login?redirect=/wallet">Masuk ke Akun</Link>
         </Button>
-      </div>
-    );
-  }
-
-  if (loading && !data) {
-    return (
-      <div className="py-24">
-        <PageLoader text="Memuat saldo dan mutasi wallet..." />
       </div>
     );
   }
@@ -770,71 +755,20 @@ export default function WalletPage() {
         </div>
       </div>
 
-      {/* Mutation Content: Grid / Desktop Table / Mobile Stacked Cards */}
-      {paginatedTxs.length > 0 ? (
-        view === 'grid' ? (
-          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-            {paginatedTxs.map((tx, idx) => {
-              const catMeta = getWalletCategoryMeta(tx.category);
-              const statusMeta = getWalletStatusMeta(tx.status);
-              const isIn = tx.direction === 'in';
-              return (
-                <motion.div
-                  key={tx.id}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.18, delay: Math.min(idx * 0.025, 0.1) }}
-                >
-                  <Card className="flex h-full flex-col border-border bg-card shadow-none transition-colors hover:border-foreground/25">
-                    <CardContent className="flex flex-1 flex-col gap-3 p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <Badge variant="outline" className={catMeta.badgeClass}>
-                          {catMeta.label}
-                        </Badge>
-                        <Badge variant="outline" className={statusMeta.badgeClass}>
-                          {renderStatusIcon(tx.status)}
-                          {tx.statusLabel}
-                        </Badge>
-                      </div>
-
-                      <div className="space-y-1">
-                        <p className="line-clamp-2 text-sm font-semibold leading-snug text-foreground">
-                          {tx.description}
-                        </p>
-                        <p className="text-[11px] text-muted-foreground tabular-nums">
-                          {tx.referenceCode} · {formatWalletDate(tx.createdAt)}
-                        </p>
-                      </div>
-
-                      <div className="mt-auto flex items-end justify-between gap-2 border-t border-border pt-3">
-                        <div>
-                          <p className="text-[10px] text-muted-foreground">Nominal</p>
-                          <p
-                            className={`text-base font-bold tabular-nums ${
-                              isIn
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : 'text-rose-600 dark:text-rose-400'
-                            }`}
-                          >
-                            {isIn ? '+' : '-'}
-                            {formatRupiah(tx.amount)}
-                          </p>
-                        </div>
-                        <Button asChild variant="outline" size="sm" className="h-8 rounded-lg text-xs">
-                          <Link href={`/wallet/${tx.id}`}>
-                            <ReceiptText className="mr-1.5 size-3.5" />
-                            Detail
-                          </Link>
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                </motion.div>
-              );
-            })}
-          </div>
-        ) : (
-          <>
+      {/* Transactions History */}
+      <Card className="border-zinc-200 shadow-sm dark:border-zinc-800">
+        <CardHeader>
+          <CardTitle className="text-xl">Riwayat Mutasi Saldo</CardTitle>
+          <CardDescription>Catatan ledger mutasi kredit dan debit terkini.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {!data?.recent_transactions?.length ? (
+            <div className="py-12 text-center text-zinc-500">
+              <Wallet className="size-10 mx-auto text-zinc-400 mb-2 opacity-60" />
+              <p>Belum ada transaksi mutasi di dompet Anda.</p>
+            </div>
+          ) : (
+            <>
             {/* Desktop & Tablet Landscape Table */}
             <div className="hidden overflow-hidden rounded-2xl border border-border bg-card md:block">
               <div className="overflow-x-auto">
@@ -999,123 +933,10 @@ export default function WalletPage() {
                 );
               })}
             </div>
-          </>
-        )
-      ) : (
-        <div className="grid min-h-72 place-items-center rounded-2xl border border-dashed border-border bg-card/50 p-6 text-center">
-          <div>
-            <Wallet className="mx-auto mb-3 size-8 text-muted-foreground" />
-            <h3 className="text-base font-semibold text-foreground">
-              {hasAnyFilter ? 'Mutasi tidak ditemukan' : 'Belum ada riwayat mutasi'}
-            </h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {hasAnyFilter
-                ? 'Ubah kata kunci, kategori, atau status melalui panel kiri bawah.'
-                : 'Transaksi pembayaran, refund program, honor mengajar, dan penarikan akan tampil di sini.'}
-            </p>
-            {hasAnyFilter && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={resetAllFilters}
-                className="mt-4 min-h-10"
-              >
-                <RotateCcw className="mr-2 size-4" />
-                Reset semua filter
-              </Button>
-            )}
-          </div>
-        </div>
+            </>
       )}
-
-      {/* Pagination */}
-      {filteredAndSorted.length > 0 && (
-        <nav
-          aria-label="Navigasi halaman mutasi wallet"
-          className="mt-8 flex flex-col gap-4 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between md:pl-16"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-start">
-            <p className="text-xs text-muted-foreground tabular-nums sm:text-sm">
-              Menampilkan <span className="font-medium text-foreground">{startIndex + 1}</span>–
-              <span className="font-medium text-foreground">{endIndex}</span> dari{' '}
-              <span className="font-medium text-foreground">{filteredAndSorted.length}</span> mutasi
-            </p>
-
-            <div className="flex items-center gap-2">
-              <span className="whitespace-nowrap text-xs text-muted-foreground">Per halaman:</span>
-              <Select
-                value={String(perPage)}
-                onValueChange={(value) => setPerPage(Number(value))}
-              >
-                <SelectTrigger
-                  aria-label="Jumlah mutasi per halaman"
-                  className="h-9 w-[76px] bg-card text-xs tabular-nums"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="border-border bg-popover text-popover-foreground">
-                  {PAGE_SIZE_OPTIONS.map((size) => (
-                    <SelectItem key={size} value={String(size)} className="text-xs tabular-nums">
-                      {size}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 sm:justify-end">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={safePage <= 1 || loading}
-              onClick={() => handlePageChange(safePage - 1)}
-              className="min-h-11 gap-1 px-3.5 text-xs sm:min-h-9"
-            >
-              <ChevronLeft className="size-4" />
-              Prev
-            </Button>
-
-            <span className="px-2 text-xs font-medium text-muted-foreground tabular-nums sm:hidden">
-              Hal {safePage} / {totalPages}
-            </span>
-
-            <div className="hidden items-center gap-1 sm:flex">
-              {visiblePageNumbers.map((pageNum) => {
-                const isActive = pageNum === safePage;
-                return (
-                  <Button
-                    key={pageNum}
-                    type="button"
-                    variant={isActive ? 'default' : 'outline'}
-                    size="icon"
-                    disabled={loading}
-                    aria-current={isActive ? 'page' : undefined}
-                    onClick={() => handlePageChange(pageNum)}
-                    className="size-9 text-xs tabular-nums"
-                  >
-                    {pageNum}
-                  </Button>
-                );
-              })}
-            </div>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={safePage >= totalPages || loading}
-              onClick={() => handlePageChange(safePage + 1)}
-              className="min-h-11 gap-1 px-3.5 text-xs sm:min-h-9"
-            >
-              Next
-              <ChevronRight className="size-4" />
-            </Button>
-          </div>
-        </nav>
-      )}
+        </CardContent>
+      </Card>
 
       {/* Mentor Honor Recap & Digital Payslip (moved from Workspace Schedule) */}
       {isMentor && <MentorHonorSection />}
@@ -1186,7 +1007,8 @@ export default function WalletPage() {
               Tarik Honor ke Rekening
             </DialogTitle>
             <DialogDescription>
-              Khusus akun Mentor. Saldo tersedia: <strong>{formatRupiah(totalBalance)}</strong> (minimal Rp10.000).
+              Khusus akun Mentor. Saldo tersedia:{' '}
+              <strong>{formatRupiah(totalBalance)}</strong> (minimal Rp10.000).
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 py-2 text-sm">
@@ -1271,285 +1093,6 @@ export default function WalletPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Mobile Backdrop */}
-      <AnimatePresence>
-        {openPanel && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
-            className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[1px] md:hidden"
-            aria-hidden="true"
-            onClick={() => setOpenPanel(null)}
-          />
-        )}
-      </AnimatePresence>
-
-      {/* Unified Bottom-Left Floating Dock & Side Panel */}
-      <div
-        ref={floatingDockRef}
-        aria-label="Panel pencarian dan filter wallet"
-        className="fixed bottom-[76px] left-3 z-40 md:bottom-6 md:left-6"
-      >
-        <AnimatePresence>
-          {openPanel && (
-            <motion.div
-              key={openPanel}
-              initial={{ opacity: 0, y: 10, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 10, scale: 0.98 }}
-              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-              className={`absolute bottom-full left-0 mb-3 flex max-h-[68vh] flex-col overflow-hidden rounded-2xl border border-border bg-card/98 shadow-2xl backdrop-blur-md md:bottom-0 md:left-full md:mb-0 md:ml-3 md:max-h-[78vh] ${
-                openPanel === 'A'
-                  ? 'w-[calc(100vw-24px)] max-w-[360px] md:w-[340px]'
-                  : 'w-[calc(100vw-24px)] max-w-[400px] md:w-[370px]'
-              }`}
-            >
-              {/* Panel Header */}
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/30 px-4 py-3">
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className={`flex size-7 items-center justify-center rounded-lg ${
-                      openPanel === 'A'
-                        ? 'bg-primary/10 text-primary'
-                        : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                    }`}
-                  >
-                    {openPanel === 'A' ? <Search className="size-4" /> : <ListFilter className="size-4" />}
-                  </span>
-                  <div>
-                    <h3 className="text-sm font-semibold leading-tight text-foreground">
-                      {openPanel === 'A' ? 'Cari Mutasi' : 'Filter & Urutkan'}
-                    </h3>
-                    <p className="text-[11px] leading-tight text-muted-foreground">
-                      {openPanel === 'A'
-                        ? 'Referensi, keterangan, atau nominal'
-                        : 'Kategori, status, dan urutan data'}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setOpenPanel(null)}
-                  aria-label="Tutup panel"
-                  className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                >
-                  <X className="size-4" />
-                </button>
-              </div>
-
-              {/* Panel Body */}
-              <div className="overflow-y-auto p-4">
-                {openPanel === 'A' && (
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      ref={searchInputRef}
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') setOpenPanel(null);
-                      }}
-                      placeholder="Cari refund, tarik honor, BCA, TRF..."
-                      className="h-10 rounded-xl bg-background pl-9 pr-9 text-sm"
-                    />
-                    {search && (
-                      <button
-                        type="button"
-                        onClick={() => setSearch('')}
-                        aria-label="Hapus kata kunci"
-                        className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-                      >
-                        <X className="size-3.5" />
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {openPanel === 'B' && (
-                  <div className="space-y-4">
-                    <section className="rounded-xl border border-border/80 bg-muted/20 p-3">
-                      <h4 className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-foreground">
-                        Kategori Mutasi
-                      </h4>
-                      <div className="flex flex-wrap gap-1.5">
-                        {CATEGORY_OPTIONS.map((opt) => {
-                          const isActive = categoryFilter === opt.id;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => setCategoryFilter(opt.id)}
-                              className={`inline-flex h-8 items-center rounded-lg border px-2.5 text-xs font-medium transition-colors ${
-                                isActive
-                                  ? 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-zinc-950'
-                                  : 'border-border bg-background text-foreground hover:bg-muted'
-                              }`}
-                            >
-                              {opt.label}
-                              {isActive && <Check className="ml-1 size-3" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </section>
-
-                    <section className="rounded-xl border border-border/80 bg-muted/20 p-3">
-                      <h4 className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-foreground">
-                        Status Transaksi
-                      </h4>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {STATUS_OPTIONS.map((opt) => {
-                          const isActive = statusFilter === opt.id;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => setStatusFilter(opt.id)}
-                              className={`flex h-9 items-center justify-between rounded-lg border px-2.5 text-xs font-medium transition-colors ${
-                                isActive
-                                  ? 'border-primary bg-primary text-primary-foreground'
-                                  : 'border-border bg-background text-foreground hover:bg-muted'
-                              }`}
-                            >
-                              <span>{opt.label}</span>
-                              {isActive && <Check className="size-3 shrink-0" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </section>
-
-                    <section className="rounded-xl border border-border/80 bg-muted/20 p-3">
-                      <h4 className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-foreground">
-                        Urutkan
-                      </h4>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {SORT_OPTIONS.map((opt) => {
-                          const isActive = sortBy === opt.id;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => setSortBy(opt.id)}
-                              className={`flex h-9 items-center justify-between rounded-lg border px-2.5 text-xs font-medium transition-colors ${
-                                isActive
-                                  ? 'border-primary bg-primary text-primary-foreground'
-                                  : 'border-border bg-background text-foreground hover:bg-muted'
-                              }`}
-                            >
-                              <span className="truncate">{opt.label}</span>
-                              {isActive && <Check className="ml-1 size-3 shrink-0" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  </div>
-                )}
-              </div>
-
-              {/* Footer */}
-              <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/20 px-4 py-2.5">
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  <strong className="font-semibold text-foreground">{filteredAndSorted.length}</strong>{' '}
-                  mutasi cocok
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {((openPanel === 'A' && searchActive) || (openPanel === 'B' && filterActiveCount > 0)) && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        if (openPanel === 'A') setSearch('');
-                        else {
-                          setCategoryFilter('all');
-                          setStatusFilter('all');
-                          setSortBy('date_desc');
-                        }
-                      }}
-                      className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      Reset
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => setOpenPanel(null)}
-                    className="h-8 rounded-lg px-3 text-xs"
-                  >
-                    {openPanel === 'A' ? 'Lihat hasil' : 'Terapkan'}
-                  </Button>
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Vertical Trigger Dock */}
-        <div className="flex flex-col items-stretch gap-1 rounded-2xl border border-border/90 bg-card/95 p-1.5 shadow-lg backdrop-blur-md">
-          <button
-            type="button"
-            onClick={() => setOpenPanel((prev) => (prev === 'A' ? null : 'A'))}
-            aria-expanded={openPanel === 'A'}
-            aria-label="Cari mutasi wallet"
-            title="Cari mutasi"
-            className={`group relative flex h-10 min-w-10 items-center justify-center rounded-xl px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-              openPanel === 'A' || searchActive
-                ? 'bg-primary text-primary-foreground shadow-sm'
-                : 'text-foreground hover:bg-muted'
-            }`}
-          >
-            {openPanel === 'A' ? <X className="size-4 shrink-0" /> : <Search className="size-4 shrink-0" />}
-            <span
-              className={`overflow-hidden whitespace-nowrap transition-all duration-200 ${
-                openPanel === 'A'
-                  ? 'ml-2 max-w-[72px] opacity-100'
-                  : 'ml-0 max-w-0 opacity-0 md:group-hover:ml-2 md:group-hover:max-w-[72px] md:group-hover:opacity-100'
-              }`}
-            >
-              Cari
-            </span>
-            {searchActive && openPanel !== 'A' && (
-              <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-emerald-400 ring-2 ring-primary" />
-            )}
-          </button>
-
-          <div className="mx-2 h-px bg-border/70" aria-hidden="true" />
-
-          <button
-            type="button"
-            onClick={() => setOpenPanel((prev) => (prev === 'B' ? null : 'B'))}
-            aria-expanded={openPanel === 'B'}
-            aria-label="Filter dan urutkan mutasi"
-            title="Filter & Urutkan"
-            className={`group relative flex h-10 min-w-10 items-center justify-center rounded-xl px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-              openPanel === 'B' || filterActiveCount > 0
-                ? 'bg-emerald-600 text-white shadow-sm dark:bg-emerald-500 dark:text-zinc-950'
-                : 'text-foreground hover:bg-muted'
-            }`}
-          >
-            {openPanel === 'B' ? <X className="size-4 shrink-0" /> : <ListFilter className="size-4 shrink-0" />}
-            <span
-              className={`overflow-hidden whitespace-nowrap transition-all duration-200 ${
-                openPanel === 'B'
-                  ? 'ml-2 max-w-[72px] opacity-100'
-                  : 'ml-0 max-w-0 opacity-0 md:group-hover:ml-2 md:group-hover:max-w-[72px] md:group-hover:opacity-100'
-              }`}
-            >
-              Filter
-            </span>
-            {filterActiveCount > 0 && openPanel !== 'B' && (
-              <span className="absolute right-1 top-1 inline-flex size-4 items-center justify-center rounded-full bg-white text-[9px] font-bold text-emerald-700 tabular-nums shadow-sm dark:bg-zinc-950 dark:text-emerald-400">
-                {filterActiveCount}
-              </span>
-            )}
-          </button>
-        </div>
-      </div>
     </main>
   );
 }

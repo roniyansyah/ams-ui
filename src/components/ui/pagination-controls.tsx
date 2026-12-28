@@ -47,7 +47,7 @@ function NavButton({
             size="icon"
             disabled={disabled}
             onClick={onClick}
-            className="h-8 w-8 bg-transparent border-white/10 hover:bg-white/5"
+            className="h-8 w-8 bg-card border-border text-foreground hover:bg-muted"
         >
             <Icon className="size-4" />
             <span className="sr-only">{label}</span>
@@ -78,7 +78,7 @@ export function PaginationControls({
     return (
         <div
             className={cn(
-                'flex flex-col gap-4 border-t border-white/5 pt-4 lg:flex-row lg:items-center lg:justify-between text-xs text-muted-foreground',
+                'flex flex-col gap-4 border-t border-border pt-4 lg:flex-row lg:items-center lg:justify-between text-xs text-muted-foreground',
                 className,
             )}
         >

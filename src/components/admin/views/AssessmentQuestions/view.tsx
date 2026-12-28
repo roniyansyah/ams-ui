@@ -10,6 +10,8 @@ import {
   CheckCircle2,
   Edit2,
   Trash2,
+  Archive,
+  RotateCcw,
   Sparkles,
   FileText,
   Tag,
@@ -32,6 +34,8 @@ import { apiService } from '@/lib/api';
 
 export interface QuestionItem {
   id: number;
+  bank_id: number;
+  bank?: { id: number; name: string } | null;
   context_id?: number | null;
   context?: { id: number; title: string; media_type?: string | null } | null;
   stem: string;
@@ -53,10 +57,34 @@ export interface QuestionItem {
   updated_at: string;
 }
 
+interface QuestionBankOption {
+  id: number;
+  name: string;
+  level: string;
+  subject: string;
+  row_status: number;
+}
+
+const CREATE_BANK_OPTION = 'create-question-bank';
+
 export default function AssessmentQuestionsView() {
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
   const [contexts, setContexts] = useState<Array<{ id: number; title: string }>>([]);
+  const [banks, setBanks] = useState<QuestionBankOption[]>([]);
+  const [managedBanks, setManagedBanks] = useState<QuestionBankOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isBanksLoading, setIsBanksLoading] = useState(true);
+  const [isManagingBanksLoading, setIsManagingBanksLoading] = useState(false);
+  const [bankLoadError, setBankLoadError] = useState('');
+  const [bankManagerError, setBankManagerError] = useState('');
+  const [isBankManagerOpen, setIsBankManagerOpen] = useState(false);
+  const [isBankModalOpen, setIsBankModalOpen] = useState(false);
+  const [editingBankId, setEditingBankId] = useState<number | null>(null);
+  const [bankName, setBankName] = useState('');
+  const [bankLevel, setBankLevel] = useState('umum');
+  const [bankSubject, setBankSubject] = useState('');
+  const [bankFormError, setBankFormError] = useState('');
+  const [isCreatingBank, setIsCreatingBank] = useState(false);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -69,6 +97,7 @@ export default function AssessmentQuestionsView() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [stem, setStem] = useState('');
+  const [bankId, setBankId] = useState<number | ''>('');
   const [contextId, setContextId] = useState<number |''>('');
   const [type, setType] = useState('single');
   const [difficulty, setDifficulty] = useState<'easy' |'medium' |'hard' |'hots'>('medium');
@@ -95,6 +124,7 @@ export default function AssessmentQuestionsView() {
   ]);
   const [correctKey, setCorrectKey] = useState('A');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
 
   const fetchQuestions = async () => {
     setIsLoading(true);
@@ -127,8 +157,136 @@ export default function AssessmentQuestionsView() {
     }
   };
 
+  const fetchQuestionBanks = async (includeArchived = false) => {
+    if (includeArchived) {
+      setIsManagingBanksLoading(true);
+    } else {
+      setIsBanksLoading(true);
+    }
+    try {
+      const res = await apiService.assessment.getQuestionBanks({ include_archived: includeArchived || undefined });
+      const availableBanks = res?.data ?? [];
+      const activeBanks = availableBanks.filter((bank) => bank.row_status === 1);
+      setBanks(activeBanks);
+      if (includeArchived) setManagedBanks(availableBanks);
+      setBankId((current) => current || activeBanks[0]?.id || '');
+      setBankLoadError('');
+    } catch (error) {
+      console.error(error);
+      if (includeArchived) {
+        setBankManagerError('Daftar bank soal gagal dimuat.');
+      } else {
+        setBankLoadError('Daftar bank soal gagal dimuat.');
+      }
+    } finally {
+      if (includeArchived) {
+        setIsManagingBanksLoading(false);
+      } else {
+        setIsBanksLoading(false);
+      }
+    }
+  };
+
+  const openBankManager = () => {
+    setBankManagerError('');
+    setIsBankManagerOpen(true);
+    fetchQuestionBanks(true);
+  };
+
+  const handleBankSelection = (value: string) => {
+    if (value === CREATE_BANK_OPTION) {
+      setEditingBankId(null);
+      setBankName('');
+      setBankLevel('umum');
+      setBankSubject('');
+      setBankFormError('');
+      setIsBankModalOpen(true);
+      return;
+    }
+
+    setBankId(value ? Number(value) : '');
+  };
+
+  const handleEditBank = (bank: QuestionBankOption) => {
+    setEditingBankId(bank.id);
+    setBankName(bank.name);
+    setBankLevel(bank.level);
+    setBankSubject(bank.subject);
+    setBankFormError('');
+    setIsBankModalOpen(true);
+  };
+
+  const handleCreateBank = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsCreatingBank(true);
+    setBankFormError('');
+
+    try {
+      const bankData = {
+        name: bankName.trim(),
+        level: bankLevel,
+        subject: bankSubject.trim(),
+      };
+      const response = editingBankId
+        ? await apiService.assessment.updateQuestionBank(editingBankId, bankData)
+        : await apiService.assessment.createQuestionBank(bankData);
+      const createdBank = response?.data;
+
+      if (!createdBank?.id) {
+        throw new Error('Respons bank soal tidak valid.');
+      }
+
+      setBanks((current) => {
+        const updated = current.filter((bank) => bank.id !== createdBank.id);
+        return [...updated, createdBank].sort((a, b) => a.name.localeCompare(b.name));
+      });
+      setManagedBanks((current) => {
+        const updated = current.filter((bank) => bank.id !== createdBank.id);
+        return [...updated, createdBank].sort((a, b) => a.name.localeCompare(b.name));
+      });
+      if (!editingBankId) setBankId(createdBank.id);
+      setIsBankModalOpen(false);
+      setEditingBankId(null);
+    } catch (error) {
+      console.error(error);
+      setBankFormError('Bank soal gagal dibuat. Periksa isian dan coba lagi.');
+    } finally {
+      setIsCreatingBank(false);
+    }
+  };
+
+  const handleArchiveBank = async (bank: QuestionBankOption) => {
+    if (!window.confirm(`Arsipkan bank soal "${bank.name}"? Soal yang sudah ada akan tetap tersimpan.`)) return;
+    setBankManagerError('');
+
+    try {
+      await apiService.assessment.archiveQuestionBank(bank.id);
+      setBanks((current) => current.filter((item) => item.id !== bank.id));
+      setManagedBanks((current) => current.map((item) => item.id === bank.id ? { ...item, row_status: 0 } : item));
+      setBankId((current) => current === bank.id ? '' : current);
+    } catch (error) {
+      console.error(error);
+      setBankManagerError('Bank soal tidak dapat diarsipkan. Periksa apakah bank masih digunakan oleh blueprint aktif.');
+    }
+  };
+
+  const handleRestoreBank = async (bank: QuestionBankOption) => {
+    setBankManagerError('');
+
+    try {
+      const response = await apiService.assessment.restoreQuestionBank(bank.id);
+      const restoredBank = response?.data;
+      if (!restoredBank?.id) throw new Error('Respons bank soal tidak valid.');
+      setBanks((current) => [...current.filter((item) => item.id !== restoredBank.id), restoredBank].sort((a, b) => a.name.localeCompare(b.name)));
+      setManagedBanks((current) => current.map((item) => item.id === restoredBank.id ? restoredBank : item));
+    } catch (error) {
+      console.error(error);
+      setBankManagerError('Bank soal gagal dipulihkan. Coba lagi.');
+    }
+  };
   useEffect(() => {
     fetchContexts();
+    fetchQuestionBanks();
   }, []);
 
   useEffect(() => {
@@ -140,7 +298,9 @@ export default function AssessmentQuestionsView() {
 
   const handleOpenCreate = () => {
     setEditingId(null);
+    setFormError('');
     setStem('');
+    setBankId(banks[0]?.id ?? '');
     setContextId('');
     setType('single');
     setDifficulty('medium');
@@ -161,7 +321,9 @@ export default function AssessmentQuestionsView() {
 
   const handleOpenEdit = (q: QuestionItem) => {
     setEditingId(q.id);
+    setFormError('');
     setStem(q.stem);
+    setBankId(q.bank_id);
     setContextId(q.context_id ?? '');
     setType(q.type);
     setDifficulty(q.difficulty);
@@ -194,10 +356,16 @@ export default function AssessmentQuestionsView() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!stem.trim()) return;
+    if (!bankId) {
+      setFormError('Pilih bank soal sebelum menyimpan.');
+      return;
+    }
 
     setIsSubmitting(true);
+    setFormError('');
     try {
       const payload: any = {
+        bank_id: Number(bankId),
         context_id: contextId ? Number(contextId) : null,
         stem: stem.trim(),
         type,
@@ -223,6 +391,7 @@ export default function AssessmentQuestionsView() {
       fetchQuestions();
     } catch (err) {
       console.error(err);
+      setFormError('Soal gagal disimpan. Periksa isian dan coba lagi.');
     } finally {
       setIsSubmitting(false);
     }
@@ -350,10 +519,16 @@ export default function AssessmentQuestionsView() {
           </p>
         </div>
 
-        <Button onClick={handleOpenCreate} className="gap-2 shrink-0 min-h-11 sm:min-h-10 font-semibold">
-          <Plus className="size-4" />
-          Tambah Soal Baru
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={openBankManager} variant="outline" className="gap-2 shrink-0 min-h-11 sm:min-h-10">
+            <Archive className="size-4" />
+            Kelola Bank
+          </Button>
+          <Button onClick={handleOpenCreate} className="gap-2 shrink-0 min-h-11 sm:min-h-10 font-semibold">
+            <Plus className="size-4" />
+            Tambah Soal Baru
+          </Button>
+        </div>
       </div>
 
       {/* Filter and Search Bar */}
@@ -475,6 +650,7 @@ export default function AssessmentQuestionsView() {
                     <span className="text-xs font-semibold text-primary">#{idx + 1}</span>
                     {getStatusBadge(q.status, q.points_rewarded)}
                     {getDifficultyBadge(q.difficulty)}
+                    {q.bank && <Badge variant="outline" className="text-[10px]">{q.bank.name}</Badge>}
                     <Badge variant="secondary" className="text-[10px] uppercase font-mono">
                       {q.type}
                     </Badge>
@@ -577,7 +753,41 @@ export default function AssessmentQuestionsView() {
           </DialogHeader>
 
           <form onSubmit={handleSubmit} className="space-y-4 py-2">
+            {formError && (
+              <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {formError}
+              </p>
+            )}
+            {bankLoadError && (
+              <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {bankLoadError}
+              </p>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="q-bank" className="text-xs">
+                  Bank Soal <span className="text-destructive">*</span>
+                </Label>
+                <select
+                  id="q-bank"
+                  aria-label="Pilih bank soal"
+                  required
+                  disabled={isBanksLoading}
+                  value={bankId}
+                  onChange={(e) => handleBankSelection(e.target.value)}
+                  className="w-full h-10 rounded-xl border border-input bg-background px-3 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40 disabled:opacity-60"
+                >
+                  <option value="">
+                    {isBanksLoading ? 'Memuat bank soal…' : banks.length === 0 ? 'Belum ada bank soal' : 'Pilih bank soal'}
+                  </option>
+                  {banks.map((bank) => (
+                    <option key={bank.id} value={bank.id}>
+                      {bank.name} — {bank.subject}
+                    </option>
+                  ))}
+                  <option value={CREATE_BANK_OPTION}>+ Tambah bank soal baru…</option>
+                </select>
+              </div>
               <div className="space-y-1.5">
                 <Label htmlFor="q-context" className="text-xs">
                   Tautkan ke Wacana Induk
@@ -776,13 +986,147 @@ export default function AssessmentQuestionsView() {
               </Button>
               <Button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isBanksLoading || !bankId}
                 className="w-full sm:w-auto text-xs min-h-10 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold"
               >
                 {isSubmitting ? 'Menyimpan…' : editingId ? 'Perbarui Soal' :'Simpan Soal'}
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={isBankModalOpen} onOpenChange={setIsBankModalOpen}>
+        <DialogContent className="sm:max-w-md border border-border bg-card">
+          <DialogHeader>
+            <DialogTitle className="text-base font-semibold text-foreground">
+              {editingBankId ? 'Edit Bank Soal' : 'Tambah Bank Soal'}
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleCreateBank} className="space-y-4 py-2">
+            {bankFormError && (
+              <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {bankFormError}
+              </p>
+            )}
+            <div className="space-y-1.5">
+              <Label htmlFor="bank-name" className="text-xs">
+                Nama Bank Soal <span className="text-destructive">*</span>
+              </Label>
+              <Input
+                id="bank-name"
+                required
+                maxLength={255}
+                value={bankName}
+                onChange={(e) => setBankName(e.target.value)}
+                placeholder="Contoh: Bank Soal SNBT 2027"
+                className="h-10 text-xs bg-background"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="bank-level" className="text-xs">
+                  Jenjang <span className="text-destructive">*</span>
+                </Label>
+                <select
+                  id="bank-level"
+                  required
+                  value={bankLevel}
+                  onChange={(e) => setBankLevel(e.target.value)}
+                  className="w-full h-10 rounded-xl border border-input bg-background px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40"
+                >
+                  <option value="umum">Umum</option>
+                  <option value="sd">SD</option>
+                  <option value="smp">SMP</option>
+                  <option value="sma">SMA</option>
+                  <option value="cpns">CPNS</option>
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="bank-subject" className="text-xs">
+                  Mata Pelajaran <span className="text-destructive">*</span>
+                </Label>
+                <Input
+                  id="bank-subject"
+                  required
+                  maxLength={255}
+                  value={bankSubject}
+                  onChange={(e) => setBankSubject(e.target.value)}
+                  placeholder="Contoh: Penalaran Umum"
+                  className="h-10 text-xs bg-background"
+                />
+              </div>
+            </div>
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setIsBankModalOpen(false)}
+                disabled={isCreatingBank}
+              >
+                Batal
+              </Button>
+              <Button type="submit" disabled={isCreatingBank}>
+                {isCreatingBank ? 'Menyimpan…' : editingBankId ? 'Simpan Perubahan' : 'Simpan & Pilih Bank'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={isBankManagerOpen} onOpenChange={setIsBankManagerOpen}>
+        <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto border border-border bg-card">
+          <DialogHeader>
+            <DialogTitle className="text-base font-semibold text-foreground">Kelola Bank Soal</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            {bankManagerError && (
+              <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {bankManagerError}
+              </p>
+            )}
+            {isManagingBanksLoading ? (
+              <p className="py-6 text-center text-sm text-muted-foreground">Memuat bank soal…</p>
+            ) : managedBanks.length === 0 ? (
+              <p className="py-6 text-center text-sm text-muted-foreground">Belum ada bank soal.</p>
+            ) : (
+              <div className="divide-y divide-border rounded-lg border border-border">
+                {managedBanks.map((bank) => (
+                  <div key={bank.id} className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-foreground">{bank.name}</p>
+                      <p className="text-xs text-muted-foreground">{bank.level.toUpperCase()} · {bank.subject}</p>
+                      {bank.row_status !== 1 && (
+                        <Badge variant="outline" className="mt-1 text-[10px]">Diarsipkan</Badge>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 gap-2">
+                      {bank.row_status === 1 ? (
+                        <>
+                          <Button type="button" size="sm" variant="outline" onClick={() => handleEditBank(bank)}>
+                            <Edit2 className="mr-1.5 size-3.5" />
+                            Edit
+                          </Button>
+                          <Button type="button" size="sm" variant="outline" onClick={() => handleArchiveBank(bank)}>
+                            <Archive className="mr-1.5 size-3.5" />
+                            Arsipkan
+                          </Button>
+                        </>
+                      ) : (
+                        <Button type="button" size="sm" variant="outline" onClick={() => handleRestoreBank(bank)}>
+                          <RotateCcw className="mr-1.5 size-3.5" />
+                          Pulihkan
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setIsBankManagerOpen(false)}>Tutup</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

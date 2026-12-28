@@ -2,8 +2,9 @@
 
 @custom-variant dark (&:is(.dark, .dark *));
 @theme {
-  --font-sans: var(--font-geist-sans), "SF Pro Display", "Helvetica Neue", ui-sans-serif, system-ui, sans-serif;
-  --font-serif: var(--font-newsreader), "Lyon Text", "Playfair Display", Georgia, serif;
+  --font-sans: var(--font-roboto), "Roboto", ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-jakarta), var(--font-roboto), "Plus Jakarta Sans", "Roboto", ui-sans-serif, sans-serif;
+  --font-serif: var(--font-jakarta), var(--font-roboto), "Plus Jakarta Sans", "Roboto", ui-sans-serif, sans-serif;
   --font-mono: var(--font-geist-mono), "SF Mono", ui-monospace, monospace;
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));

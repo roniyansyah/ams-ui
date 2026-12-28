@@ -220,7 +220,7 @@ function ContentItem({
               <iframe
                 src={content.external_url}
                 title={content.title}
-                sandbox="allow-forms allow-popups allow-scripts allow-same-origin"
+                sandbox="allow-forms allow-popups allow-scripts"
                 referrerPolicy="no-referrer"
                 loading="lazy"
                 className="h-[520px] w-full bg-white"

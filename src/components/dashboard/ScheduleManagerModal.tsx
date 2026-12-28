@@ -155,7 +155,6 @@ export function ScheduleManagerModal({ isOpen, onClose, mentorId, existingSchedu
                                         value={formData.title}
                                         onChange={e => setFormData({ ...formData, title: e.target.value })}
                                         placeholder="Contoh: PPC2+] 1SMP Athaya"
-                                        className="bg-white/5 border-border"
                                         required
                                     />
                                 </div>
@@ -167,7 +166,6 @@ export function ScheduleManagerModal({ isOpen, onClose, mentorId, existingSchedu
                                         value={formData.subject}
                                         onChange={e => setFormData({ ...formData, subject: e.target.value })}
                                         placeholder="Contoh: MTK"
-                                        className="bg-white/5 border-border"
                                         required
                                     />
                                 </div>
@@ -183,7 +181,6 @@ export function ScheduleManagerModal({ isOpen, onClose, mentorId, existingSchedu
                                         type="date"
                                         value={formData.date}
                                         onChange={e => setFormData({ ...formData, date: e.target.value })}
-                                        className="bg-white/5 border-border"
                                         required
                                     />
                                 </div>
@@ -195,7 +192,6 @@ export function ScheduleManagerModal({ isOpen, onClose, mentorId, existingSchedu
                                         type="time"
                                         value={formData.start_time}
                                         onChange={e => setFormData({ ...formData, start_time: e.target.value })}
-                                        className="bg-white/5 border-border"
                                         required
                                     />
                                 </div>
@@ -207,7 +203,6 @@ export function ScheduleManagerModal({ isOpen, onClose, mentorId, existingSchedu
                                         type="time"
                                         value={formData.end_time}
                                         onChange={e => setFormData({ ...formData, end_time: e.target.value })}
-                                        className="bg-white/5 border-border"
                                         required
                                     />
                                 </div>
@@ -223,7 +218,6 @@ export function ScheduleManagerModal({ isOpen, onClose, mentorId, existingSchedu
                                         value={formData.location}
                                         onChange={e => setFormData({ ...formData, location: e.target.value })}
                                         placeholder="Rumah Siswa / Zoom"
-                                        className="bg-white/5 border-border"
                                     />
                                 </div>
                                 <div className="space-y-2">
@@ -235,7 +229,6 @@ export function ScheduleManagerModal({ isOpen, onClose, mentorId, existingSchedu
                                         value={formData.guest_email}
                                         onChange={e => setFormData({ ...formData, guest_email: e.target.value })}
                                         placeholder="siswa@email.com"
-                                        className="bg-white/5 border-border"
                                     />
                                 </div>
                             </div>
@@ -247,7 +240,7 @@ export function ScheduleManagerModal({ isOpen, onClose, mentorId, existingSchedu
                                     <select
                                         value={formData.status}
                                         onChange={e => setFormData({ ...formData, status: e.target.value as any })}
-                                        className="w-full h-10 px-3 rounded-md bg-white/5 border border-border text-sm focus:outline-[none] focus:ring-2 focus:ring-primary"
+                                        className="w-full h-10 px-3 rounded-md bg-card border border-input text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring focus:border-ring"
                                     >
                                         <option value="scheduled">Scheduled (To Do)</option>
                                         <option value="done">Done</option>
@@ -265,7 +258,7 @@ export function ScheduleManagerModal({ isOpen, onClose, mentorId, existingSchedu
                                                 key={c.hex}
                                                 type="button"
                                                 onClick={() => setFormData({ ...formData, color_hex: c.hex })}
-                                                className={`w-6 h-6 rounded-full transition-transform ${formData.color_hex === c.hex ? 'scale-125 ring-2 ring-white ring-offset-2 ring-offset-neutral-900 border-0' : 'hover:scale-110 border border-border'}`}
+                                                className={`w-6 h-6 rounded-full transition-transform ${formData.color_hex === c.hex ? 'scale-125 ring-2 ring-foreground ring-offset-2 ring-offset-background border-0' : 'hover:scale-110 border border-border'}`}
                                                 style={{ backgroundColor: c.hex }}
                                                 title={c.label}
                                             />
@@ -281,7 +274,7 @@ export function ScheduleManagerModal({ isOpen, onClose, mentorId, existingSchedu
                                     value={formData.description}
                                     onChange={e => setFormData({ ...formData, description: e.target.value })}
                                     rows={2}
-                                    className="w-full px-3 py-2 rounded-md bg-white/5 border border-border text-sm focus:outline-[none] focus:ring-2 focus:ring-primary custom-scrollbar resize-none"
+                                    className="w-full px-3 py-2 rounded-md bg-card border border-input text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring focus:border-ring custom-scrollbar resize-none"
                                     placeholder="Catatan untuk sesi ini..."
                                 />
                             </div>

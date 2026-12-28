@@ -45,12 +45,15 @@ import { ViewToggle, type ViewMode } from '@/components/ui/view-toggle';
 import { MentorWorkspaceView } from '@/components/workspace/MentorWorkspaceView';
 import { ScheduleCalendarView } from '@/components/workspace/ScheduleCalendarView';
 import { ScheduleWorkspaceShell } from '@/components/workspace/ScheduleWorkspaceShell';
-import { WorkspaceMaterialsView } from '@/components/workspace/WorkspaceMaterialsView';
 import { apiClient } from '@/lib/api';
 import { alertActions } from '@/store/useAlertStore';
+import { getErrorMessage } from '@/lib/get-error-message';
 import { useAuthStore } from '@/store/useAuthStore';
-import type { ProgramTag } from '@/types/sales';
+import { useWorkspaceStore } from '@/store/useWorkspaceStore';
+import { CertificateModal } from '@/components/workspace/CertificateModal';
 import type { AccessStatus, WorkspaceAccess } from '@/types/workspace';
+import { WorkspaceMaterialsView } from '@/components/workspace/WorkspaceMaterialsView';
+import type { ProgramTag } from '@/types/sales';
 
 type WorkspaceTab = 'programs' | 'schedule' | 'materials';
 type FloatingPanelKey = 'A' | 'B' | 'C' | null;
@@ -315,6 +318,7 @@ function AccessCard({
 
 export default function WorkspacePage() {
   const { isAuthenticated, user } = useAuthStore();
+  const restore = useWorkspaceStore((state) => state.restore);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('programs');
 
   // All enrollments (active + archived) & indexed tags from API
@@ -636,7 +640,7 @@ export default function WorkspacePage() {
 
   const handleRestore = async (id: number) => {
     try {
-      await apiClient.workspace.restore(id);
+      await restore(id);
       alertActions.success('Kartu dipulihkan', 'Enrollment kembali tampil di Workspace utama.');
       void fetchAllData();
     } catch {
@@ -831,101 +835,6 @@ export default function WorkspacePage() {
                     <X className="size-3 opacity-60" />
                   </button>
                 )}
-
-                {searchActive && (
-                  <button
-                    type="button"
-                    onClick={() => setSearch('')}
-                    className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-muted/50 px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
-                  >
-                    <Search className="size-2.5 text-muted-foreground" />
-                    <span className="max-w-[120px] truncate">{search.trim()}</span>
-                    <X className="size-3 opacity-60" />
-                  </button>
-                )}
-
-                {selectedCategory && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCategory(null)}
-                    className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-muted/50 px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
-                  >
-                    <span>{selectedCategory}</span>
-                    <X className="size-3 opacity-60" />
-                  </button>
-                )}
-
-                {selectedMode && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedMode(null)}
-                    className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-muted/50 px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
-                  >
-                    <span>{selectedMode}</span>
-                    <X className="size-3 opacity-60" />
-                  </button>
-                )}
-
-                {activeTagObj && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTag(null)}
-                    className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-muted/50 px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
-                  >
-                    <span>{activeTagObj.name}</span>
-                    <X className="size-3 opacity-60" />
-                  </button>
-                )}
-
-                {hasAnyFilter && (
-                  <button
-                    type="button"
-                    onClick={resetAllFilters}
-                    className="inline-flex h-6 items-center gap-1 px-1.5 text-[11px] text-muted-foreground underline underline-offset-2 transition-colors hover:text-foreground"
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 sm:shrink-0">
-                <Select value={sortBy} onValueChange={(val) => setSortBy(val as SortOption)}>
-                  <SelectTrigger
-                    aria-label="Urutkan program"
-                    className="h-9 min-w-0 flex-1 rounded-lg bg-background text-xs sm:w-[170px] sm:flex-none"
-                  >
-                    <div className="flex min-w-0 items-center gap-1.5 truncate">
-                      <ArrowUpDown className="size-3.5 shrink-0 text-muted-foreground" />
-                      <SelectValue placeholder="Urutkan" />
-                    </div>
-                  </SelectTrigger>
-                  <SelectContent className="border-border bg-popover text-popover-foreground">
-                    {SORT_OPTIONS.map((opt) => (
-                      <SelectItem key={opt.id} value={opt.id} className="text-xs">
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  disabled={loading}
-                  aria-label="Segarkan daftar program"
-                  title="Segarkan daftar program"
-                  onClick={() => void fetchAllData()}
-                  className="size-9 shrink-0 rounded-lg bg-background"
-                >
-                  <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
-                </Button>
-
-                <ViewToggle
-                  view={view}
-                  onViewChange={setView}
-                  className="h-9 shrink-0 items-center bg-muted/60 p-0.5 [&>button]:h-full [&>button]:gap-1.5 [&>button]:px-2.5 [&>button]:py-0 [&>button]:text-xs"
-                />
               </div>
             </div>
 

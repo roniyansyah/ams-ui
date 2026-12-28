@@ -17,6 +17,7 @@ import {
   AlertTriangle,
   Monitor,
   Flame,
+  ListChecks,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -33,12 +34,30 @@ import { Switch } from '@/components/ui/switch';
 import { apiService } from '@/lib/api';
 
 export interface BlueprintSectionDraft {
+  id?: number;
   subject: string;
+  bank_id: number | null;
+  questions: BlueprintQuestionDraft[];
   sort_order: number;
   transition_mode: 'direct_continuous' | 'intermission_break';
   break_duration_seconds: number;
   section_timer_minutes?: number | null;
   num_questions: number;
+}
+
+export interface BlueprintQuestionDraft {
+  id: number;
+  bank_id: number;
+  stem: string;
+  status: string;
+  difficulty: string;
+}
+
+interface QuestionBankOption {
+  id: number;
+  name: string;
+  level: string;
+  subject: string;
 }
 
 export interface BlueprintItem {
@@ -53,18 +72,23 @@ export interface BlueprintItem {
   sections?: Array<{
     id: number;
     subject: string;
+    bank_id: number;
     sort_order: number;
     transition_mode: string;
     break_duration_seconds: number;
     section_timer_minutes?: number | null;
     questions_count?: number;
+    questions?: BlueprintQuestionDraft[];
   }>;
   created_at: string;
 }
 
 export default function ComponentAssessmentsView() {
   const [blueprints, setBlueprints] = useState<BlueprintItem[]>([]);
+  const [banks, setBanks] = useState<QuestionBankOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isBanksLoading, setIsBanksLoading] = useState(true);
+  const [bankLoadError, setBankLoadError] = useState('');
   const [search, setSearch] = useState('');
   const [visualFilter, setVisualFilter] = useState('all');
 
@@ -77,32 +101,50 @@ export default function ComponentAssessmentsView() {
   const [negativeMarking, setNegativeMarking] = useState(false);
   const [durationMinutes, setDurationMinutes] = useState(100);
   const [level, setLevel] = useState('cpns');
+  const [randomize, setRandomize] = useState(true);
+  const [formError, setFormError] = useState('');
+  const [isLoadingEdit, setIsLoadingEdit] = useState(false);
+
+  // Question picker state
+  const [pickerSectionIndex, setPickerSectionIndex] = useState<number | null>(null);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [pickerPage, setPickerPage] = useState(1);
+  const [pickerQuestions, setPickerQuestions] = useState<BlueprintQuestionDraft[]>([]);
+  const [pickerMeta, setPickerMeta] = useState({ current_page: 1, last_page: 1, total: 0 });
+  const [isPickerLoading, setIsPickerLoading] = useState(false);
+  const [pickerError, setPickerError] = useState('');
 
   // Sections builder inside modal
   const [sections, setSections] = useState<BlueprintSectionDraft[]>([
     {
       subject: 'Tes Wawasan Kebangsaan (TWK)',
+      bank_id: null,
+      questions: [],
       sort_order: 1,
       transition_mode: 'direct_continuous',
       break_duration_seconds: 0,
       section_timer_minutes: 30,
-      num_questions: 30,
+      num_questions: 0,
     },
     {
       subject: 'Tes Intelegensia Umum (TIU)',
+      bank_id: null,
+      questions: [],
       sort_order: 2,
       transition_mode: 'direct_continuous',
       break_duration_seconds: 0,
       section_timer_minutes: 35,
-      num_questions: 35,
+      num_questions: 0,
     },
     {
       subject: 'Tes Karakteristik Pribadi (TKP)',
+      bank_id: null,
+      questions: [],
       sort_order: 3,
       transition_mode: 'direct_continuous',
       break_duration_seconds: 0,
       section_timer_minutes: 45,
-      num_questions: 45,
+      num_questions: 0,
     },
   ]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -124,6 +166,23 @@ export default function ComponentAssessmentsView() {
     }
   };
 
+  const fetchQuestionBanks = async () => {
+    setIsBanksLoading(true);
+    try {
+      const res = await apiService.assessment.getQuestionBanks();
+      setBanks(res?.data ?? []);
+      setBankLoadError('');
+    } catch (error) {
+      console.error(error);
+      setBankLoadError('Daftar bank soal gagal dimuat.');
+    } finally {
+      setIsBanksLoading(false);
+    }
+  };
+
+  const questionPickerBankId =
+    pickerSectionIndex === null ? null : sections[pickerSectionIndex]?.bank_id ?? null;
+
   useEffect(() => {
     const timer = setTimeout(() => {
       fetchBlueprints();
@@ -131,65 +190,133 @@ export default function ComponentAssessmentsView() {
     return () => clearTimeout(timer);
   }, [search, visualFilter]);
 
+  useEffect(() => {
+    fetchQuestionBanks();
+  }, []);
+
+  useEffect(() => {
+    if (pickerSectionIndex === null || questionPickerBankId === null) return;
+
+    let active = true;
+    const timer = setTimeout(() => {
+      const loadQuestions = async () => {
+        setIsPickerLoading(true);
+        setPickerError('');
+        try {
+          const res = await apiService.assessment.getQuestions({
+            bank_id: questionPickerBankId,
+            status: 'approved',
+            search: pickerSearch.trim() || undefined,
+            page: pickerPage,
+            per_page: 10,
+          });
+          if (!active) return;
+          setPickerQuestions(res?.data ?? []);
+          setPickerMeta({
+            current_page: res?.meta?.current_page ?? 1,
+            last_page: res?.meta?.last_page ?? 1,
+            total: res?.meta?.total ?? 0,
+          });
+        } catch (error) {
+          console.error(error);
+          if (active) {
+            setPickerQuestions([]);
+            setPickerError('Soal Approved gagal dimuat. Coba lagi.');
+          }
+        } finally {
+          if (active) setIsPickerLoading(false);
+        }
+      };
+
+      void loadQuestions();
+    }, 250);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [pickerSectionIndex, questionPickerBankId, pickerSearch, pickerPage]);
+
   const handleOpenCreate = () => {
     setEditingId(null);
+    setFormError('');
     setName('');
     setVisualMode('cpns');
     setScoringMode('same_weight');
     setNegativeMarking(false);
     setDurationMinutes(100);
     setLevel('cpns');
+    setRandomize(true);
     setSections([
       {
         subject: 'Tes Wawasan Kebangsaan (TWK)',
+        bank_id: null,
+        questions: [],
         sort_order: 1,
         transition_mode: 'direct_continuous',
         break_duration_seconds: 0,
         section_timer_minutes: 30,
-        num_questions: 30,
+        num_questions: 0,
       },
       {
         subject: 'Tes Intelegensia Umum (TIU)',
+        bank_id: null,
+        questions: [],
         sort_order: 2,
         transition_mode: 'direct_continuous',
         break_duration_seconds: 0,
         section_timer_minutes: 35,
-        num_questions: 35,
+        num_questions: 0,
       },
       {
         subject: 'Tes Karakteristik Pribadi (TKP)',
+        bank_id: null,
+        questions: [],
         sort_order: 3,
         transition_mode: 'direct_continuous',
         break_duration_seconds: 0,
         section_timer_minutes: 45,
-        num_questions: 45,
+        num_questions: 0,
       },
     ]);
     setIsModalOpen(true);
   };
 
-  const handleOpenEdit = (bp: BlueprintItem) => {
-    setEditingId(bp.id);
-    setName(bp.name);
-    setVisualMode(bp.visual_mode);
-    setScoringMode(bp.scoring_mode);
-    setNegativeMarking(bp.negative_marking);
-    setDurationMinutes(bp.duration_minutes);
-    setLevel(bp.level);
-
-    if (bp.sections && bp.sections.length > 0) {
-      setSections(
-        bp.sections.map((s, idx) => ({
-          subject: s.subject,
-          sort_order: s.sort_order || idx + 1,
-          transition_mode: (s.transition_mode as any) || 'direct_continuous',
-          break_duration_seconds: s.break_duration_seconds || 0,
-          section_timer_minutes: s.section_timer_minutes || null,
-          num_questions: s.questions_count || 10,
-        }))
-      );
+  const handleOpenEdit = async (bp: BlueprintItem) => {
+    setIsLoadingEdit(true);
+    try {
+      const res = await apiService.assessment.getBlueprint(bp.id);
+      const blueprint = res.data as BlueprintItem;
+      setEditingId(blueprint.id);
+      setName(blueprint.name);
+      setVisualMode(blueprint.visual_mode);
+      setScoringMode(blueprint.scoring_mode);
+      setNegativeMarking(blueprint.negative_marking);
+      setDurationMinutes(blueprint.duration_minutes);
+      setLevel(blueprint.level);
+      setRandomize(blueprint.randomize);
+      setFormError('');
+      setSections((blueprint.sections ?? []).map((section, index) => {
+        const questions = section.questions ?? [];
+        return {
+          id: section.id,
+          subject: section.subject,
+          bank_id: section.bank_id ?? null,
+          questions,
+          sort_order: section.sort_order || index + 1,
+          transition_mode: (section.transition_mode as BlueprintSectionDraft['transition_mode']) || 'direct_continuous',
+          break_duration_seconds: section.break_duration_seconds || 0,
+          section_timer_minutes: section.section_timer_minutes ?? null,
+          num_questions: questions.length,
+        };
+      }));
+      setIsModalOpen(true);
+    } catch (error) {
+      console.error(error);
+      alert('Detail blueprint gagal dimuat. Coba lagi.');
+    } finally {
+      setIsLoadingEdit(false);
     }
-    setIsModalOpen(true);
   };
 
   const handleAddSection = () => {
@@ -197,11 +324,13 @@ export default function ComponentAssessmentsView() {
       ...prev,
       {
         subject: `Sub-Tes Baru ${prev.length + 1}`,
+        bank_id: null,
+        questions: [],
         sort_order: prev.length + 1,
         transition_mode: 'direct_continuous',
         break_duration_seconds: 0,
         section_timer_minutes: 20,
-        num_questions: 20,
+        num_questions: 0,
       },
     ]);
   };
@@ -222,11 +351,62 @@ export default function ComponentAssessmentsView() {
     setSections(copy.map((s, i) => ({ ...s, sort_order: i + 1 })));
   };
 
+  const handleBankChange = (index: number, bankId: number | null) => {
+    if (sections[index].questions.length > 0 && !confirm('Mengganti bank akan menghapus pilihan soal pada seksi ini. Lanjutkan?')) {
+      return;
+    }
+    setSections((current) => current.map((section, sectionIndex) => (
+      sectionIndex === index
+        ? { ...section, bank_id: bankId, questions: [], num_questions: 0 }
+        : section
+    )));
+  };
+
+  const handleOpenQuestionPicker = (index: number) => {
+    if (!sections[index].bank_id) {
+      setFormError('Pilih bank soal untuk setiap seksi sebelum memilih butir soal.');
+      return;
+    }
+    setFormError('');
+    setPickerSearch('');
+    setPickerPage(1);
+    setPickerQuestions([]);
+    setPickerError('');
+    setPickerSectionIndex(index);
+  };
+
+  const handleToggleQuestion = (question: BlueprintQuestionDraft) => {
+    if (pickerSectionIndex === null) return;
+    setSections((current) => current.map((section, index) => {
+      if (index !== pickerSectionIndex) return section;
+      const selected = section.questions.some((item) => item.id === question.id);
+      const questions = selected
+        ? section.questions.filter((item) => item.id !== question.id)
+        : [...section.questions, question];
+      return { ...section, questions, num_questions: questions.length };
+    }));
+  };
+
+  const handleMoveQuestion = (sectionIndex: number, questionIndex: number, direction: 'up' | 'down') => {
+    const target = direction === 'up' ? questionIndex - 1 : questionIndex + 1;
+    setSections((current) => current.map((section, index) => {
+      if (index !== sectionIndex || target < 0 || target >= section.questions.length) return section;
+      const questions = [...section.questions];
+      [questions[questionIndex], questions[target]] = [questions[target], questions[questionIndex]];
+      return { ...section, questions, num_questions: questions.length };
+    }));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    if (sections.some((section) => !section.bank_id || section.questions.length === 0)) {
+      setFormError('Pilih bank dan minimal satu soal Approved untuk setiap seksi.');
+      return;
+    }
 
     setIsSubmitting(true);
+    setFormError('');
     try {
       const payload = {
         name: name.trim(),
@@ -235,13 +415,17 @@ export default function ComponentAssessmentsView() {
         negative_marking: negativeMarking,
         duration_minutes: Number(durationMinutes),
         level,
+        randomize,
         sections: sections.map((s, idx) => ({
+          id: s.id,
           subject: s.subject.trim(),
           sort_order: idx + 1,
           transition_mode: s.transition_mode,
           break_duration_seconds: Number(s.break_duration_seconds),
           section_timer_minutes: s.section_timer_minutes ? Number(s.section_timer_minutes) : null,
-          num_questions: Number(s.num_questions),
+          num_questions: s.questions.length,
+          bank_id: s.bank_id,
+          question_ids: s.questions.map((question) => question.id),
         })),
       };
 
@@ -251,9 +435,10 @@ export default function ComponentAssessmentsView() {
         await apiService.assessment.createBlueprint(payload);
       }
       setIsModalOpen(false);
-      fetchBlueprints();
+      await fetchBlueprints();
     } catch (err) {
       console.error(err);
+      setFormError('Blueprint gagal disimpan. Periksa pilihan bank dan status soal.');
     } finally {
       setIsSubmitting(false);
     }
@@ -428,6 +613,7 @@ export default function ComponentAssessmentsView() {
                     variant="ghost"
                     size="sm"
                     onClick={() => handleOpenEdit(bp)}
+                    disabled={isLoadingEdit}
                     className="h-8 w-8 p-0 text-muted-foreground hover:text-primary"
                     aria-label={`Ubah blueprint ${bp.name}`}
                   >
@@ -460,6 +646,16 @@ export default function ComponentAssessmentsView() {
           </DialogHeader>
 
           <form onSubmit={handleSubmit} className="space-y-5 py-2">
+            {formError && (
+              <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {formError}
+              </p>
+            )}
+            {bankLoadError && (
+              <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {bankLoadError}
+              </p>
+            )}
             {/* General Configurations */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div className="space-y-1.5 sm:col-span-2">
@@ -534,6 +730,14 @@ export default function ComponentAssessmentsView() {
                 </div>
                 <Switch checked={negativeMarking} onCheckedChange={setNegativeMarking} />
               </div>
+
+              <div className="flex items-center justify-between rounded-xl border border-border p-3 bg-muted">
+                <div>
+                  <span className="text-xs font-medium block text-foreground">Acak Urutan Soal</span>
+                  <span className="text-[10px] text-muted-foreground">Urutan pilihan tetap jika dimatikan</span>
+                </div>
+                <Switch checked={randomize} onCheckedChange={setRandomize} />
+              </div>
             </div>
 
             {/* Multi-Section Drag-and-Drop / Builder */}
@@ -556,90 +760,158 @@ export default function ComponentAssessmentsView() {
               <div className="space-y-2.5">
                 {sections.map((sec, idx) => (
                   <div
-                    key={idx}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-border bg-muted p-3.5"
+                    key={sec.id ?? `${idx}-${sec.subject}`}
+                    className="space-y-3 rounded-xl border border-border bg-muted p-3.5"
                   >
-                    <div className="flex items-center gap-2.5 flex-1">
-                      {/* Reorder arrows */}
-                      <div className="flex flex-col items-center gap-0.5">
-                        <button
-                          type="button"
-                          aria-label="Geser sub-tes ke atas"
-                          disabled={idx === 0}
-                          onClick={() => handleMoveSection(idx, 'up')}
-                          className="rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-30 transition-colors"
-                        >
-                          <ChevronUp className="size-3" />
-                        </button>
-                        <span className="text-[10px] font-semibold text-muted-foreground">{idx + 1}</span>
-                        <button
-                          type="button"
-                          aria-label="Geser sub-tes ke bawah"
-                          disabled={idx === sections.length - 1}
-                          onClick={() => handleMoveSection(idx, 'down')}
-                          className="rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-30 transition-colors"
-                        >
-                          <ChevronDown className="size-3" />
-                        </button>
-                      </div>
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex items-center gap-2.5 flex-1">
+                        <div className="flex flex-col items-center gap-0.5">
+                          <button
+                            type="button"
+                            aria-label={`Geser seksi ${idx + 1} ke atas`}
+                            disabled={idx === 0}
+                            onClick={() => handleMoveSection(idx, 'up')}
+                            className="flex size-11 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30"
+                          >
+                            <ChevronUp className="size-3" />
+                          </button>
+                          <span className="text-[10px] font-semibold text-muted-foreground">{idx + 1}</span>
+                          <button
+                            type="button"
+                            aria-label={`Geser seksi ${idx + 1} ke bawah`}
+                            disabled={idx === sections.length - 1}
+                            onClick={() => handleMoveSection(idx, 'down')}
+                            className="flex size-11 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30"
+                          >
+                            <ChevronDown className="size-3" />
+                          </button>
+                        </div>
 
-                      <div className="flex-1 space-y-1">
                         <Input
                           aria-label={`Nama sub-tes #${idx + 1}`}
                           value={sec.subject}
                           placeholder="Nama sub-tes (misal: Tes Wawasan Kebangsaan)"
                           onChange={(e) => {
-                            const updated = [...sections];
-                            updated[idx].subject = e.target.value;
-                            setSections(updated);
+                            setSections((current) => current.map((section, sectionIndex) => (
+                              sectionIndex === idx ? { ...section, subject: e.target.value } : section
+                            )));
                           }}
-                          className="h-9 text-xs font-semibold bg-background border-input text-foreground"
+                          className="h-11 text-xs font-semibold bg-background border-input text-foreground"
                         />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <select
+                          aria-label={`Bank soal seksi #${idx + 1}`}
+                          value={sec.bank_id ?? ''}
+                          disabled={isBanksLoading || banks.length === 0}
+                          onChange={(e) => handleBankChange(idx, e.target.value ? Number(e.target.value) : null)}
+                          className="h-11 min-w-40 rounded-lg border border-input bg-background px-2 text-[11px] text-foreground focus:ring-1 focus:ring-ring/40 disabled:opacity-60"
+                        >
+                          <option value="">{isBanksLoading ? 'Memuat bank…' : 'Pilih bank soal'}</option>
+                          {banks.map((bank) => (
+                            <option key={bank.id} value={bank.id}>
+                              {bank.name}
+                            </option>
+                          ))}
+                        </select>
+
+                        <select
+                          aria-label={`Mode transisi sub-tes #${idx + 1}`}
+                          value={sec.transition_mode}
+                          onChange={(e) => {
+                            setSections((current) => current.map((section, sectionIndex) => (
+                              sectionIndex === idx
+                                ? { ...section, transition_mode: e.target.value as BlueprintSectionDraft['transition_mode'] }
+                                : section
+                            )));
+                          }}
+                          className="h-11 rounded-lg border border-input bg-background px-2 text-[11px] text-foreground focus:ring-1 focus:ring-ring/40"
+                        >
+                          <option value="direct_continuous">Langsung Lanjut</option>
+                          <option value="intermission_break">Jeda Terjadwal</option>
+                        </select>
+
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={!sec.bank_id || banks.length === 0}
+                          onClick={() => handleOpenQuestionPicker(idx)}
+                          className="min-h-11 gap-1.5 text-[11px]"
+                        >
+                          <ListChecks className="size-3.5" />
+                          Pilih soal ({sec.questions.length})
+                        </Button>
+
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={sections.length <= 1}
+                          onClick={() => handleRemoveSection(idx)}
+                          className="h-11 w-11 p-0 text-muted-foreground hover:text-destructive disabled:opacity-30"
+                          aria-label={`Hapus sub-tes #${idx + 1}`}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <select
-                        aria-label={`Mode transisi sub-tes #${idx + 1}`}
-                        value={sec.transition_mode}
-                        onChange={(e) => {
-                          const updated = [...sections];
-                          updated[idx].transition_mode = e.target.value as any;
-                          setSections(updated);
-                        }}
-                        className="h-9 rounded-lg border border-input bg-background px-2 text-[11px] text-foreground focus:ring-1 focus:ring-ring/40"
-                      >
-                        <option value="direct_continuous">Langsung Lanjut</option>
-                        <option value="intermission_break">Jeda Terjadwal</option>
-                      </select>
-
-                      <Input
-                        type="number"
-                        min={1}
-                        aria-label={`Jumlah soal sub-tes #${idx + 1}`}
-                        title="Jumlah butir soal"
-                        placeholder="Soal"
-                        value={sec.num_questions}
-                        onChange={(e) => {
-                          const updated = [...sections];
-                          updated[idx].num_questions = Number(e.target.value);
-                          setSections(updated);
-                        }}
-                        className="h-9 w-16 text-xs text-center bg-background border-input text-foreground"
-                      />
-
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={sections.length <= 1}
-                        onClick={() => handleRemoveSection(idx)}
-                        className="h-9 w-9 p-0 text-muted-foreground hover:text-destructive disabled:opacity-30"
-                        aria-label={`Hapus sub-tes #${idx + 1}`}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
-                    </div>
+                    {sec.questions.length > 0 && (
+                      <ol className="space-y-1.5 border-t border-border pt-3">
+                        {sec.questions.map((question, questionIndex) => (
+                          <li key={question.id} className="flex items-center gap-2 rounded-lg border border-border bg-background px-2 py-1.5">
+                            <span className="w-6 shrink-0 text-center text-[10px] font-semibold text-muted-foreground">
+                              {questionIndex + 1}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-xs text-foreground" title={question.stem}>
+                              {question.stem}
+                            </span>
+                            <Badge variant="outline" className="shrink-0 text-[10px]">{question.difficulty}</Badge>
+                            {question.status !== 'approved' && (
+                              <Badge variant="destructive" className="shrink-0 text-[10px]">{question.status}</Badge>
+                            )}
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={questionIndex === 0}
+                              onClick={() => handleMoveQuestion(idx, questionIndex, 'up')}
+                              className="h-11 w-11 shrink-0 p-0"
+                              aria-label={`Geser soal ${questionIndex + 1} ke atas`}
+                            >
+                              <ChevronUp className="size-4" />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={questionIndex === sec.questions.length - 1}
+                              onClick={() => handleMoveQuestion(idx, questionIndex, 'down')}
+                              className="h-11 w-11 shrink-0 p-0"
+                              aria-label={`Geser soal ${questionIndex + 1} ke bawah`}
+                            >
+                              <ChevronDown className="size-4" />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setSections((current) => current.map((section, sectionIndex) => {
+                                if (sectionIndex !== idx) return section;
+                                const questions = section.questions.filter((item) => item.id !== question.id);
+                                return { ...section, questions, num_questions: questions.length };
+                              }))}
+                              className="h-11 w-11 shrink-0 p-0 text-muted-foreground hover:text-destructive"
+                              aria-label={`Hapus soal ${questionIndex + 1} dari seksi`}
+                            >
+                              <Trash2 className="size-4" />
+                            </Button>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
                   </div>
                 ))}
               </div>
@@ -653,7 +925,7 @@ export default function ComponentAssessmentsView() {
               <div className="flex items-center gap-3 text-xs font-medium">
                 <span>{sections.length} Sub-tes</span>
                 <span>•</span>
-                <span>{sections.reduce((acc, s) => acc + (s.num_questions || 0), 0)} Total Butir Soal</span>
+                <span>{sections.reduce((acc, section) => acc + section.questions.length, 0)} Total Butir Soal</span>
                 <span>•</span>
                 <span>{durationMinutes} Menit</span>
               </div>
@@ -669,11 +941,134 @@ export default function ComponentAssessmentsView() {
               >
                 Batal
               </Button>
-              <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto min-h-11 sm:min-h-10 text-xs">
+              <Button type="submit" disabled={isSubmitting || isBanksLoading || banks.length === 0} className="w-full sm:w-auto min-h-11 sm:min-h-10 text-xs">
                 {isSubmitting ? 'Menyimpan…' : editingId ? 'Perbarui Blueprint' : 'Simpan Blueprint'}
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={pickerSectionIndex !== null}
+        onOpenChange={(open) => {
+          if (!open) setPickerSectionIndex(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto border border-border bg-card">
+          <DialogHeader>
+            <DialogTitle className="text-base font-semibold text-foreground">
+              Pilih Soal Approved
+              {pickerSectionIndex !== null && sections[pickerSectionIndex]
+                ? ` — ${sections[pickerSectionIndex].subject}`
+                : ''}
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            <Input
+              value={pickerSearch}
+              onChange={(event) => {
+                setPickerSearch(event.target.value);
+                setPickerPage(1);
+              }}
+              placeholder="Cari soal dalam bank yang dipilih…"
+              aria-label="Cari soal Approved"
+              className="bg-background"
+            />
+            <p className="text-xs text-muted-foreground">
+              Pilih soal dari bank seksi ini. Urutan akhir dapat diatur pada daftar soal di blueprint.
+            </p>
+
+            {pickerError && (
+              <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {pickerError}
+              </p>
+            )}
+
+            {isPickerLoading ? (
+              <div aria-busy="true" className="space-y-2">
+                {[1, 2, 3].map((item) => (
+                  <div key={item} className="h-16 animate-pulse rounded-lg border border-border bg-muted" />
+                ))}
+              </div>
+            ) : pickerQuestions.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border p-6 text-center">
+                <p className="text-sm font-medium text-foreground">Tidak ada soal Approved yang cocok.</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Coba kata kunci lain atau setujui soal dari menu Question Bank.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {pickerQuestions.map((question) => {
+                  const selected = pickerSectionIndex !== null
+                    && sections[pickerSectionIndex]?.questions.some((item) => item.id === question.id);
+
+                  return (
+                    <label
+                      key={question.id}
+                      className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-background p-3 transition-colors hover:bg-muted"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selected)}
+                        onChange={() => handleToggleQuestion(question)}
+                        className="mt-0.5 size-4 shrink-0 accent-primary"
+                        aria-label={`Pilih soal ${question.id}`}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-xs font-medium leading-relaxed text-foreground">
+                          {question.stem}
+                        </span>
+                        <span className="mt-1 block text-[11px] text-muted-foreground">
+                          ID #{question.id} · {question.difficulty} · Approved
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+              <span className="text-xs text-muted-foreground">
+                {pickerMeta.total} soal tersedia · Halaman {pickerMeta.current_page} dari {pickerMeta.last_page}
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isPickerLoading || pickerPage <= 1}
+                  onClick={() => setPickerPage((page) => page - 1)}
+                  className="min-h-10"
+                >
+                  Sebelumnya
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isPickerLoading || pickerPage >= pickerMeta.last_page}
+                  onClick={() => setPickerPage((page) => page + 1)}
+                  className="min-h-10"
+                >
+                  Berikutnya
+                </Button>
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setPickerSectionIndex(null)}
+              className="min-h-11"
+            >
+              Selesai Memilih
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

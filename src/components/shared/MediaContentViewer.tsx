@@ -544,9 +544,9 @@ export function MediaContentViewer({
         )}
       </div>
 
-      {/* Glass Bottom Hint Bar (Specifically for Google Drive & PDF notes) */}
+      {/* Bottom Hint Bar (Specifically for Google Drive & PDF notes) */}
       {viewerData.kind === 'google_drive' && (
-        <div className="flex items-center gap-2 border-t border-border bg-white/30 px-4 py-2 text-[11px] text-zinc-500 border-border dark:bg-zinc-900/30 dark:text-zinc-400">
+        <div className="flex items-center gap-2 border-t border-border bg-muted px-4 py-2 text-[11px] text-muted-foreground">
           <HardDrive className="size-3.5 text-blue-500 shrink-0" />
           <span className="truncate">
             Pratinjau interaktif Google Drive. Jika pratinjau meminta izin login, pastikan akses file diset ke &quot;Siapa saja yang memiliki tautan&quot;.
