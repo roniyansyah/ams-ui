@@ -27,14 +27,22 @@ export interface AdminTab {
   data?: any;
 }
 
+export type AdminTabWarningThreshold = 5 | 10 | null;
+
 interface AdminStore {
   tabs: AdminTab[];
   activeTabId: string | null;
   sidebarOpen: boolean;
   sidebarMobileOpen: boolean;
+  sidebarAccordionMode: boolean;
+  pendingTab: Omit<AdminTab, 'id'> | null;
+  tabWarningThreshold: AdminTabWarningThreshold;
   
   // Actions
   addTab: (tab: Omit<AdminTab, 'id'>) => void;
+  confirmOpenPendingTab: () => void;
+  closeOthersAndOpenPendingTab: () => void;
+  dismissPendingTab: () => void;
   closeTab: (id: string) => void;
   closeAllTabs: () => void;
   closeOtherTabs: (id: string) => void;
@@ -42,8 +50,12 @@ interface AdminStore {
   toggleSidebar: () => void;
   setSidebarOpen: (open: boolean) => void;
   setSidebarMobileOpen: (open: boolean) => void;
+  setSidebarAccordionMode: (enabled: boolean) => void;
+  toggleSidebarAccordionMode: () => void;
   resetTabs: () => void;
 }
+
+const TAB_WARNING_THRESHOLDS = new Set([5, 10]);
 
 export const useAdminStore = create<AdminStore>()(
   persist(
@@ -54,27 +66,76 @@ export const useAdminStore = create<AdminStore>()(
       activeTabId: 'dashboard-default',
       sidebarOpen: true,
       sidebarMobileOpen: false,
+      sidebarAccordionMode: true,
+      pendingTab: null,
+      tabWarningThreshold: null,
 
       addTab: (newTab) => {
         const { tabs } = get();
-        // Check if a tab with the same title/view already exists to avoid duplicates if desired
-        // Or strictly strictly allow multiples. 
-        // For "browser-like", we usually allow multiples, but for admin, 
-        // usually we just focus existing if opened. Let's focus existing for same view type to avoid clutter unless data differs.
-        
+        // Focus existing tab if the same view & data are already open
         const existingTab = tabs.find(t => t.view === newTab.view && JSON.stringify(t.data) === JSON.stringify(newTab.data));
         
         if (existingTab) {
-          set({ activeTabId: existingTab.id });
+          set({ activeTabId: existingTab.id, pendingTab: null, tabWarningThreshold: null });
+          return;
+        }
+
+        // Warn user when trying to open the 6th tab (5 already open) or 11th tab (10 already open)
+        if (TAB_WARNING_THRESHOLDS.has(tabs.length)) {
+          set({
+            pendingTab: newTab,
+            tabWarningThreshold: tabs.length as 5 | 10,
+          });
           return;
         }
 
         const id = `${newTab.view}-${Date.now()}`;
         set({ 
           tabs: [...tabs, { ...newTab, id }], 
-          activeTabId: id 
+          activeTabId: id,
+          pendingTab: null,
+          tabWarningThreshold: null,
         });
       },
+
+      confirmOpenPendingTab: () => {
+        const { pendingTab, tabs } = get();
+        if (!pendingTab) return;
+
+        const existingTab = tabs.find(
+          (t) => t.view === pendingTab.view && JSON.stringify(t.data) === JSON.stringify(pendingTab.data)
+        );
+        if (existingTab) {
+          set({ activeTabId: existingTab.id, pendingTab: null, tabWarningThreshold: null });
+          return;
+        }
+
+        const id = `${pendingTab.view}-${Date.now()}`;
+        set({
+          tabs: [...tabs, { ...pendingTab, id }],
+          activeTabId: id,
+          pendingTab: null,
+          tabWarningThreshold: null,
+        });
+      },
+
+      closeOthersAndOpenPendingTab: () => {
+        const { pendingTab } = get();
+        if (!pendingTab) {
+          set({ tabWarningThreshold: null });
+          return;
+        }
+
+        const id = `${pendingTab.view}-${Date.now()}`;
+        set({
+          tabs: [{ ...pendingTab, id }],
+          activeTabId: id,
+          pendingTab: null,
+          tabWarningThreshold: null,
+        });
+      },
+
+      dismissPendingTab: () => set({ pendingTab: null, tabWarningThreshold: null }),
 
       closeTab: (id) => {
         const { tabs, activeTabId } = get();
@@ -108,6 +169,9 @@ export const useAdminStore = create<AdminStore>()(
       }),
       setSidebarOpen: (open) => set({ sidebarOpen: open }),
       setSidebarMobileOpen: (open) => set({ sidebarMobileOpen: open }),
+      setSidebarAccordionMode: (enabled) => set({ sidebarAccordionMode: enabled }),
+      toggleSidebarAccordionMode: () =>
+        set((state) => ({ sidebarAccordionMode: !state.sidebarAccordionMode })),
       
       closeAllTabs: () => set({ 
         tabs: [{ id: 'dashboard-default', title: 'Dashboard', view: 'dashboard', icon: 'LayoutDashboard' }], 
@@ -136,6 +200,7 @@ export const useAdminStore = create<AdminStore>()(
         tabs: state.tabs,
         activeTabId: state.activeTabId,
         sidebarOpen: state.sidebarOpen,
+        sidebarAccordionMode: state.sidebarAccordionMode,
       }),
     }
   )

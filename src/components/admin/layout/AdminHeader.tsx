@@ -18,7 +18,6 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ModeToggle } from '@/components/mode-toggle';
 
 export function AdminHeader() {
   const { toggleSidebar } = useAdminStore();
@@ -65,7 +64,6 @@ export function AdminHeader() {
         </div>
 
         <div className="flex items-center gap-2">
-          <ModeToggle />
           <Button variant="ghost" size="icon" className="relative">
             <Bell className="h-5 w-5 text-muted-foreground" />
             <span className="absolute top-2 right-2 h-2 w-2 bg-red-500 rounded-full animate-pulse"></span>

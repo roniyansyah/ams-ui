@@ -23,14 +23,633 @@ import { ALL_PERMISSIONS, ensureWalletsForUser, hydrateProgram, nextId, recordAc
 export function createAdminRouter(db, auth, upload) {
   const router = express.Router();
 
-  // ---- Branches (Admin) ----
-  router.get('/admin/branches', auth.requireAuth, auth.requireAdmin, (_req, res) => {
-    return ok(res, db.branches.filter((b) => b.row_status !== -1), 'Daftar cabang berhasil dimuat');
+  // ---- Branches (Admin CRUD + Metrics Hydration) ----
+  const BRANCH_TYPES = ['Core', 'Chapter', 'Partnership'];
+  const BRANCH_STAFF_ROLES = [
+    { role: 'manajer_cabang', label: 'Manajer Cabang' },
+    { role: 'admin_operasional', label: 'Admin Operasional' },
+    { role: 'admin_keuangan', label: 'Admin Keuangan' },
+    { role: 'admin_kemitraan', label: 'Admin Kemitraan' },
+    { role: 'admin_teknologi', label: 'Admin Teknologi' },
+    { role: 'admin_pemasaran', label: 'Admin Pemasaran' },
+  ];
+
+  const sanitizeSafeUrl = (value) => {
+    const raw = String(value || '').trim();
+    if (!raw) return null;
+    if (raw.startsWith('/')) return raw;
+    if (/^https?:\/\//i.test(raw)) return raw;
+    return null;
+  };
+
+  const normalizeBranchType = (value) => {
+    const raw = String(value || '').trim().toLowerCase();
+    if (raw === 'core') return 'Core';
+    if (raw === 'chapter') return 'Chapter';
+    if (raw === 'partnership') return 'Partnership';
+    return 'Chapter';
+  };
+
+  const computeExpiryMeta = (expiresAt) => {
+    if (!expiresAt) return { days_remaining: null, is_expired: false };
+    const expiryTime = new Date(expiresAt).getTime();
+    if (Number.isNaN(expiryTime)) return { days_remaining: null, is_expired: false };
+    const diffDays = Math.ceil((expiryTime - Date.now()) / (1000 * 60 * 60 * 24));
+    return { days_remaining: diffDays, is_expired: diffDays < 0 };
+  };
+
+  const hydrateBranch = (branch) => {
+    const manager = branch.manager_id
+      ? db.users.find((u) => u.id === Number(branch.manager_id) && u.row_status !== -1) || null
+      : null;
+    const branchUsers = db.users.filter((u) => u.row_status !== -1 && u.branch_id === branch.id);
+    const branchUserIds = new Set(branchUsers.map((u) => u.id));
+    const totalStudents = branchUsers.filter((u) => (u.roles || []).includes('student')).length;
+    const totalMentorUtama = branchUsers.filter((u) => (u.roles || []).includes('mentor_utama')).length;
+    const totalMentorHarian = branchUsers.filter((u) => (u.roles || []).includes('mentor_harian')).length;
+    const totalMentors = branchUsers.filter((u) =>
+      (u.roles || []).some((r) => ['mentor', 'mentor_utama', 'mentor_harian'].includes(r))
+    ).length;
+    const totalWalletBalance = (db.wallets || [])
+      .filter((w) => branchUserIds.has(w.user_id))
+      .reduce((sum, w) => sum + Number(w.balance || 0), 0);
+    const totalPointsBalance = (db.pointAccounts || [])
+      .filter((p) => branchUserIds.has(p.user_id))
+      .reduce((sum, p) => sum + Number(p.balance || 0), 0);
+
+    const paidOrders = db.orders.filter((o) => o.branch_id === branch.id && o.status === 'paid');
+    const totalRevenue = paidOrders.reduce((s, o) => s + Number(o.total || 0), 0);
+    const totalCertificates = db.certificates.filter(
+      (c) => c.branch_id === branch.id && c.status === 'issued'
+    ).length;
+
+    const expiryMeta = computeExpiryMeta(branch.expires_at);
+
+    return {
+      ...branch,
+      type: normalizeBranchType(branch.type),
+      province: branch.province || null,
+      city: branch.city || null,
+      maps_url: branch.maps_url || null,
+      front_photo_url: branch.front_photo_url || null,
+      operational_whatsapp: branch.operational_whatsapp || branch.phone || null,
+      operational_email: branch.operational_email || null,
+      pj_name: branch.pj_name || null,
+      pj_phone: branch.pj_phone || null,
+      pj_email: branch.pj_email || null,
+      expires_at: branch.expires_at || null,
+      days_remaining: expiryMeta.days_remaining,
+      is_expired: expiryMeta.is_expired,
+      is_active: branch.row_status === 1,
+      manager_name: manager?.name || null,
+      manager_email: manager?.email || null,
+      manager_phone: manager?.phone || null,
+      total_users: branchUsers.length,
+      total_students: totalStudents,
+      total_mentor_utama: totalMentorUtama,
+      total_mentor_harian: totalMentorHarian,
+      total_mentors: totalMentors,
+      total_wallet_balance: totalWalletBalance,
+      total_points_balance: totalPointsBalance,
+      total_orders: paidOrders.length,
+      total_revenue: totalRevenue,
+      total_certificates: totalCertificates,
+    };
+  };
+
+  const buildBranchDetail = (branch) => {
+    const base = hydrateBranch(branch);
+    const branchUsers = db.users.filter((u) => u.row_status !== -1 && u.branch_id === branch.id);
+    const branchUserIds = new Set(branchUsers.map((u) => u.id));
+    const userMap = new Map(db.users.map((u) => [u.id, u]));
+
+    const staff = BRANCH_STAFF_ROLES.map(({ role, label }) => {
+      const matched = branchUsers.filter((u) => (u.roles || []).includes(role));
+      if (role === 'manajer_cabang' && branch.manager_id) {
+        const assignedManager = userMap.get(Number(branch.manager_id));
+        if (
+          assignedManager &&
+          assignedManager.row_status !== -1 &&
+          !matched.some((m) => m.id === assignedManager.id)
+        ) {
+          matched.unshift(assignedManager);
+        }
+      }
+      return {
+        role,
+        label,
+        members: matched.map((u) => ({
+          id: u.id,
+          name: u.name,
+          email: u.email,
+          phone: u.phone || null,
+        })),
+      };
+    });
+
+    const activities = [];
+
+    // Orders (payments)
+    db.orders
+      .filter((o) => o.branch_id === branch.id)
+      .forEach((o) => {
+        const buyer = userMap.get(o.user_id);
+        const itemLabel = o.items?.[0]?.program_name || 'Pembelian Program';
+        activities.push({
+          id: `order-${o.id}`,
+          category: 'payment',
+          type: 'order',
+          title: `${o.payment_reference || `ORD-#${o.id}`} — ${itemLabel}`,
+          description: buyer ? `Oleh ${buyer.name} via ${String(o.payment_provider || 'manual').toUpperCase()}` : `Metode: ${o.payment_provider || 'manual'}`,
+          amount: Number(o.total || 0),
+          unit: 'IDR',
+          direction: 'in',
+          status: o.status || 'pending',
+          actor_name: buyer?.name || null,
+          created_at: o.paid_at || o.created_at,
+        });
+      });
+
+    // Withdrawals
+    (db.withdrawals || [])
+      .filter((w) => w.branch_id === branch.id || branchUserIds.has(w.user_id))
+      .forEach((w) => {
+        activities.push({
+          id: `withdrawal-${w.id}`,
+          category: 'payment',
+          type: 'withdrawal',
+          title: `Penarikan Dana (${w.bank_name || 'Bank'})`,
+          description: `${w.user_name || 'Pengguna'} · ${w.notes || 'Pencairan honor'}`,
+          amount: Number(w.amount || 0),
+          unit: 'IDR',
+          direction: 'out',
+          status: w.status || 'pending',
+          actor_name: w.user_name || null,
+          created_at: w.updated_at || w.created_at,
+        });
+      });
+
+    // Branch finance transactions
+    (db.financeTransactions || [])
+      .filter((t) => t.branch_id === branch.id)
+      .forEach((t) => {
+        const actor = userMap.get(t.user_id);
+        activities.push({
+          id: `finance-${t.id}`,
+          category: 'payment',
+          type: 'finance',
+          title: `${t.category || 'Transaksi Keuangan'} (${t.reference_number || `#${t.id}`})`,
+          description: t.description || '',
+          amount: Number(t.amount || 0),
+          unit: 'IDR',
+          direction: t.type === 'expense' ? 'out' : 'in',
+          status: t.status || 'completed',
+          actor_name: actor?.name || null,
+          created_at: t.transaction_date || t.created_at,
+        });
+      });
+
+    // Wallet transactions for users in this branch
+    (db.walletTransactions || [])
+      .filter((wt) => branchUserIds.has(wt.user_id))
+      .forEach((wt) => {
+        const actor = userMap.get(wt.user_id);
+        activities.push({
+          id: `wallet-${wt.id}`,
+          category: 'wallet_point',
+          type: 'wallet',
+          title: wt.type === 'credit' ? 'Wallet Masuk' : 'Wallet Keluar',
+          description: `${actor ? `${actor.name} · ` : ''}${wt.description || wt.reference_type || 'Mutasi wallet'}`,
+          amount: Number(wt.amount || 0),
+          unit: 'IDR',
+          direction: wt.type === 'credit' ? 'in' : 'out',
+          status: 'completed',
+          actor_name: actor?.name || null,
+          created_at: wt.created_at,
+        });
+      });
+
+    // Point transactions for users in this branch
+    (db.pointTransactions || [])
+      .filter((pt) => branchUserIds.has(pt.user_id))
+      .forEach((pt) => {
+        const actor = userMap.get(pt.user_id);
+        activities.push({
+          id: `point-${pt.id}`,
+          category: 'wallet_point',
+          type: 'point',
+          title: pt.type === 'earn' ? 'Point Diperoleh' : 'Point Digunakan',
+          description: `${actor ? `${actor.name} · ` : ''}${pt.description || pt.source_type || 'Mutasi point'}`,
+          amount: Number(pt.amount || 0),
+          unit: 'PTS',
+          direction: pt.type === 'earn' ? 'in' : 'out',
+          status: 'completed',
+          actor_name: actor?.name || null,
+          created_at: pt.created_at,
+        });
+      });
+
+    // Branch lifecycle activities
+    if (branch.created_at) {
+      activities.push({
+        id: `branch-created-${branch.id}`,
+        category: 'activity',
+        type: 'branch_event',
+        title: 'Cabang didaftarkan',
+        description: `${branch.name} (${branch.code}) tipe ${base.type} mulai terdaftar di sistem.`,
+        amount: null,
+        unit: null,
+        direction: 'neutral',
+        status: 'info',
+        actor_name: base.pj_name || base.manager_name || 'System',
+        created_at: branch.created_at,
+      });
+    }
+    if (branch.updated_at && branch.updated_at !== branch.created_at) {
+      activities.push({
+        id: `branch-updated-${branch.id}`,
+        category: 'activity',
+        type: 'branch_event',
+        title: base.is_active ? 'Data operasional diperbarui' : 'Cabang berstatus Nonaktif',
+        description: base.is_expired
+          ? `Masa berlaku cabang telah berakhir pada ${new Date(branch.expires_at).toLocaleDateString('id-ID')}.`
+          : `Status cabang saat ini: ${base.is_active ? 'Aktif' : 'Nonaktif'}.`,
+        amount: null,
+        unit: null,
+        direction: 'neutral',
+        status: base.is_expired ? 'overdue' : base.is_active ? 'active' : 'pending',
+        actor_name: base.manager_name || base.pj_name || 'Admin Pusat',
+        created_at: branch.updated_at,
+      });
+    }
+
+    activities.sort(
+      (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+    );
+
+    return {
+      ...base,
+      staff,
+      activities,
+    };
+  };
+
+  router.get('/admin/branches', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const status = String(req.query.status || 'all').trim().toLowerCase();
+    const typeFilter = String(req.query.type || 'all').trim().toLowerCase();
+    const sort = String(req.query.sort || 'id_asc').trim().toLowerCase();
+
+    let list = db.branches.filter((b) => b.row_status !== -1).map(hydrateBranch);
+
+    if (status === 'active') list = list.filter((b) => b.row_status === 1);
+    else if (status === 'inactive') list = list.filter((b) => b.row_status === 0);
+
+    if (typeFilter !== 'all' && BRANCH_TYPES.map((t) => t.toLowerCase()).includes(typeFilter)) {
+      list = list.filter((b) => String(b.type || '').toLowerCase() === typeFilter);
+    }
+
+    if (search) {
+      list = list.filter((b) =>
+        [
+          b.name,
+          b.code,
+          b.type,
+          b.province,
+          b.city,
+          b.address,
+          b.phone,
+          b.operational_whatsapp,
+          b.operational_email,
+          b.manager_name,
+          b.manager_email,
+          b.manager_phone,
+          b.pj_name,
+        ]
+          .filter(Boolean)
+          .some((val) => String(val).toLowerCase().includes(search))
+      );
+    }
+
+    list.sort((a, b) => {
+      switch (sort) {
+        case 'name_asc':
+          return a.name.localeCompare(b.name, 'id-ID');
+        case 'name_desc':
+          return b.name.localeCompare(a.name, 'id-ID');
+        case 'code_asc':
+          return a.code.localeCompare(b.code, 'id-ID');
+        case 'students_desc':
+          return b.total_students - a.total_students;
+        case 'wallet_desc':
+          return b.total_wallet_balance - a.total_wallet_balance;
+        case 'points_desc':
+          return b.total_points_balance - a.total_points_balance;
+        case 'expires_asc':
+          return (a.days_remaining ?? 99999) - (b.days_remaining ?? 99999);
+        case 'revenue_desc':
+          return b.total_revenue - a.total_revenue;
+        case 'newest':
+          return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+        default:
+          return a.id - b.id;
+      }
+    });
+
+    return ok(res, list, 'Daftar cabang berhasil dimuat');
   });
+
+  router.get('/admin/branches/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const branch = db.branches.find((b) => b.id === Number(req.params.id) && b.row_status !== -1);
+    if (!branch) return fail(res, 'Cabang tidak ditemukan', 404);
+    return ok(res, buildBranchDetail(branch), 'Detail cabang berhasil dimuat');
+  });
+
+  router.post('/admin/branches', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const body = req.body || {};
+    const code = String(body.code || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '');
+    const name = String(body.name || '').trim();
+    const type = normalizeBranchType(body.type);
+    const province = String(body.province || '').trim();
+    const city = String(body.city || '').trim();
+    const address = String(body.address || '').trim();
+    const mapsUrl = sanitizeSafeUrl(body.maps_url);
+    const frontPhotoUrl = sanitizeSafeUrl(body.front_photo_url);
+    const phone = String(body.phone || '').trim();
+    const operationalWhatsapp = String(body.operational_whatsapp || '').trim();
+    const operationalEmail = String(body.operational_email || '').trim();
+    const pjName = String(body.pj_name || '').trim();
+    const pjPhone = String(body.pj_phone || '').trim();
+    const pjEmail = String(body.pj_email || '').trim();
+    const expiresAt = body.expires_at ? String(body.expires_at).trim() : null;
+    const managerId = body.manager_id ? Number(body.manager_id) : null;
+    const rowStatus =
+      body.is_active === false || Number(body.row_status) === 0 ? 0 : 1;
+
+    if (!code || code.length < 2) {
+      return fail(res, 'Kode cabang wajib diisi (minimal 2 karakter huruf/angka).', 422);
+    }
+    if (!name || name.length < 3) {
+      return fail(res, 'Nama cabang wajib diisi (minimal 3 karakter).', 422);
+    }
+    if (db.branches.some((b) => b.row_status !== -1 && b.code.toUpperCase() === code)) {
+      return fail(res, `Kode cabang ${code} sudah digunakan.`, 422);
+    }
+    if (managerId && !db.users.some((u) => u.id === managerId && u.row_status !== -1)) {
+      return fail(res, 'Manajer cabang yang dipilih tidak ditemukan.', 422);
+    }
+
+    const now = new Date().toISOString();
+    const newBranch = {
+      id: nextId(db.branches),
+      code,
+      name,
+      type,
+      province: province || null,
+      city: city || null,
+      address: address || null,
+      maps_url: mapsUrl,
+      front_photo_url: frontPhotoUrl,
+      phone: phone || operationalWhatsapp || null,
+      operational_whatsapp: operationalWhatsapp || phone || null,
+      operational_email: operationalEmail || null,
+      pj_name: pjName || null,
+      pj_phone: pjPhone || null,
+      pj_email: pjEmail || null,
+      expires_at: expiresAt && !Number.isNaN(new Date(expiresAt).getTime()) ? new Date(expiresAt).toISOString() : null,
+      manager_id: managerId,
+      row_status: rowStatus,
+      created_at: now,
+      updated_at: now,
+    };
+    db.branches.push(newBranch);
+
+    return ok(res, hydrateBranch(newBranch), 'Cabang baru berhasil ditambahkan', 201);
+  });
+
+  const handleUpdateBranch = (req, res) => {
+    const branch = db.branches.find((b) => b.id === Number(req.params.id) && b.row_status !== -1);
+    if (!branch) return fail(res, 'Cabang tidak ditemukan', 404);
+
+    const body = req.body || {};
+
+    if (body.code !== undefined) {
+      const code = String(body.code || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9-]/g, '');
+      if (!code || code.length < 2) {
+        return fail(res, 'Kode cabang minimal 2 karakter huruf/angka.', 422);
+      }
+      if (
+        db.branches.some(
+          (b) => b.id !== branch.id && b.row_status !== -1 && b.code.toUpperCase() === code
+        )
+      ) {
+        return fail(res, `Kode cabang ${code} sudah digunakan cabang lain.`, 422);
+      }
+      branch.code = code;
+    }
+
+    if (body.name !== undefined) {
+      const name = String(body.name || '').trim();
+      if (!name || name.length < 3) {
+        return fail(res, 'Nama cabang minimal 3 karakter.', 422);
+      }
+      branch.name = name;
+    }
+
+    if (body.type !== undefined) branch.type = normalizeBranchType(body.type);
+    if (body.province !== undefined) branch.province = String(body.province || '').trim() || null;
+    if (body.city !== undefined) branch.city = String(body.city || '').trim() || null;
+    if (body.address !== undefined) branch.address = String(body.address || '').trim() || null;
+    if (body.maps_url !== undefined) branch.maps_url = sanitizeSafeUrl(body.maps_url);
+    if (body.front_photo_url !== undefined) branch.front_photo_url = sanitizeSafeUrl(body.front_photo_url);
+    if (body.phone !== undefined) branch.phone = String(body.phone || '').trim() || null;
+    if (body.operational_whatsapp !== undefined) {
+      branch.operational_whatsapp = String(body.operational_whatsapp || '').trim() || null;
+    }
+    if (body.operational_email !== undefined) {
+      branch.operational_email = String(body.operational_email || '').trim() || null;
+    }
+    if (body.pj_name !== undefined) branch.pj_name = String(body.pj_name || '').trim() || null;
+    if (body.pj_phone !== undefined) branch.pj_phone = String(body.pj_phone || '').trim() || null;
+    if (body.pj_email !== undefined) branch.pj_email = String(body.pj_email || '').trim() || null;
+    if (body.expires_at !== undefined) {
+      const raw = String(body.expires_at || '').trim();
+      branch.expires_at =
+        raw && !Number.isNaN(new Date(raw).getTime()) ? new Date(raw).toISOString() : null;
+    }
+    if (body.manager_id !== undefined) {
+      const managerId = body.manager_id ? Number(body.manager_id) : null;
+      if (managerId && !db.users.some((u) => u.id === managerId && u.row_status !== -1)) {
+        return fail(res, 'Manajer cabang yang dipilih tidak ditemukan.', 422);
+      }
+      branch.manager_id = managerId;
+    }
+    if (body.is_active !== undefined) {
+      branch.row_status = body.is_active ? 1 : 0;
+    } else if (body.row_status !== undefined) {
+      branch.row_status = Number(body.row_status) === 0 ? 0 : 1;
+    }
+
+    branch.updated_at = new Date().toISOString();
+    return ok(res, hydrateBranch(branch), 'Data cabang berhasil diperbarui');
+  };
+
+  router.put('/admin/branches/:id', auth.requireAuth, auth.requireAdmin, handleUpdateBranch);
+  router.patch('/admin/branches/:id', auth.requireAuth, auth.requireAdmin, handleUpdateBranch);
+
+  router.delete('/admin/branches/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const branch = db.branches.find((b) => b.id === Number(req.params.id) && b.row_status !== -1);
+    if (!branch) return fail(res, 'Cabang tidak ditemukan', 404);
+
+    branch.row_status = -1;
+    branch.updated_at = new Date().toISOString();
+
+    return ok(res, { id: branch.id, deleted: true }, `Cabang ${branch.name} berhasil dihapus`);
+  });
+
+  // Upload front photo for branch (from local folder)
+  router.post(
+    '/admin/branches/upload-photo',
+    auth.requireAuth,
+    auth.requireAdmin,
+    upload.single('photo'),
+    (req, res) => {
+      if (!req.file) return fail(res, 'File foto cabang wajib dipilih.', 422);
+      const allowedMime = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+      if (!allowedMime.includes(req.file.mimetype)) {
+        return fail(res, 'Format foto harus JPG, PNG, WebP, atau GIF.', 422);
+      }
+      if (req.file.size > 5 * 1024 * 1024) {
+        return fail(res, 'Ukuran foto maksimal 5 MB.', 422);
+      }
+      const id = `branch-${crypto.randomUUID()}`;
+      db.uploadedFiles[id] = {
+        buffer: req.file.buffer,
+        mime_type: req.file.mimetype,
+        original_name: req.file.originalname,
+      };
+      const url = `/api/v1/uploads/${id}`;
+      return ok(
+        res,
+        { url, original_name: req.file.originalname, mime_type: req.file.mimetype },
+        'Foto tampilan depan cabang berhasil diunggah',
+        201
+      );
+    }
+  );
+
+  // Assign existing user OR create new staff user for a branch role
+  router.post('/admin/branches/:id/staff', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const branch = db.branches.find((b) => b.id === Number(req.params.id) && b.row_status !== -1);
+    if (!branch) return fail(res, 'Cabang tidak ditemukan', 404);
+
+    const body = req.body || {};
+    const role = String(body.role || '').trim();
+    if (!BRANCH_STAFF_ROLES.some((r) => r.role === role)) {
+      return fail(res, 'Peran pengelola cabang tidak valid.', 422);
+    }
+
+    let targetUser = null;
+    if (body.user_id) {
+      targetUser = db.users.find((u) => u.id === Number(body.user_id) && u.row_status !== -1);
+      if (!targetUser) return fail(res, 'Pengguna yang dipilih tidak ditemukan.', 404);
+      targetUser.branch_id = branch.id;
+      if (!Array.isArray(targetUser.roles)) targetUser.roles = [];
+      if (!targetUser.roles.includes(role)) targetUser.roles.push(role);
+      if (body.phone !== undefined) targetUser.phone = String(body.phone || '').trim() || targetUser.phone;
+      if (body.name !== undefined && String(body.name || '').trim()) {
+        targetUser.name = String(body.name).trim();
+      }
+      targetUser.updated_at = new Date().toISOString();
+    } else {
+      const name = String(body.name || '').trim();
+      const email = String(body.email || '').trim().toLowerCase();
+      const phone = String(body.phone || '').trim();
+      if (!name || name.length < 3) {
+        return fail(res, 'Nama personel wajib diisi (minimal 3 karakter).', 422);
+      }
+      if (!email || !email.includes('@')) {
+        return fail(res, 'Email personel yang valid wajib diisi.', 422);
+      }
+      if (db.users.some((u) => u.row_status !== -1 && u.email.toLowerCase() === email)) {
+        return fail(res, 'Email tersebut sudah terdaftar. Pilih dari daftar pengguna.', 422);
+      }
+      const now = new Date().toISOString();
+      targetUser = {
+        id: nextId(db.users),
+        name,
+        email,
+        phone: phone || null,
+        branch_id: branch.id,
+        roles: [role],
+        permissions: ['view_dashboard_branch', 'view_profile', 'edit_profile'],
+        status: 'active',
+        password_hash: hashSecret('password'),
+        pin_hash: hashSecret('123456'),
+        pin_failed_attempts: 0,
+        pin_locked_until: null,
+        email_verified_at: now,
+        profile_image_url: null,
+        avatar_url: null,
+        row_status: 1,
+        created_at: now,
+        updated_at: now,
+      };
+      db.users.push(targetUser);
+      ensureWalletsForUser(db, targetUser.id);
+    }
+
+    if (role === 'manajer_cabang') {
+      branch.manager_id = targetUser.id;
+    }
+    branch.updated_at = new Date().toISOString();
+
+    return ok(res, buildBranchDetail(branch), 'Personel pengelola cabang berhasil diperbarui', 201);
+  });
+
+  // Remove a staff member from a specific branch role
+  router.delete(
+    '/admin/branches/:id/staff/:userId',
+    auth.requireAuth,
+    auth.requireAdmin,
+    (req, res) => {
+      const branch = db.branches.find((b) => b.id === Number(req.params.id) && b.row_status !== -1);
+      if (!branch) return fail(res, 'Cabang tidak ditemukan', 404);
+
+      const userId = Number(req.params.userId);
+      const role = String(req.query.role || req.body?.role || '').trim();
+      const targetUser = db.users.find((u) => u.id === userId && u.row_status !== -1);
+      if (!targetUser) return fail(res, 'Personel tidak ditemukan', 404);
+
+      if (role && Array.isArray(targetUser.roles)) {
+        targetUser.roles = targetUser.roles.filter((r) => r !== role);
+      }
+      if (role === 'manajer_cabang' && Number(branch.manager_id) === userId) {
+        branch.manager_id = null;
+      }
+
+      const staffRoleSet = new Set(BRANCH_STAFF_ROLES.map((r) => r.role));
+      const stillHasBranchRole = (targetUser.roles || []).some((r) => staffRoleSet.has(r));
+      if (!stillHasBranchRole && targetUser.branch_id === branch.id) {
+        targetUser.branch_id = null;
+      }
+      targetUser.updated_at = new Date().toISOString();
+      branch.updated_at = new Date().toISOString();
+
+      return ok(res, buildBranchDetail(branch), 'Personel berhasil dilepas dari posisi cabang');
+    }
+  );
 
   // ---- AMS Global Consolidation ----
   router.get('/admin/ams/consolidation', auth.requireAuth, auth.requireAdmin, (_req, res) => {
-    const branchMetrics = db.branches.map((b) => {
+    const activeBranches = db.branches.filter((b) => b.row_status !== -1);
+    const branchMetrics = activeBranches.map((b) => {
       const students = db.users.filter((u) => u.branch_id === b.id && u.roles.includes('student')).length;
       const bOrders = db.orders.filter((o) => o.branch_id === b.id && o.status === 'paid');
       const revenue = bOrders.reduce((s, o) => s + Number(o.total || 0), 0);
@@ -58,7 +677,7 @@ export function createAdminRouter(db, auth, upload) {
           total_revenue: totalRevenue,
           total_orders: totalOrders,
           total_students: totalStudents,
-          total_branches: db.branches.length,
+          total_branches: activeBranches.length,
           total_certificates: totalCertificates,
           retention_rate: 92.4,
         },
@@ -80,7 +699,7 @@ export function createAdminRouter(db, auth, upload) {
   router.get('/admin/database/metrics', auth.requireAuth, auth.requireAdmin, (_req, res) => {
     const tables = [
       { table_name: 'users', row_count: db.users.length, status: 'healthy' },
-      { table_name: 'branches', row_count: db.branches.length, status: 'healthy' },
+      { table_name: 'branches', row_count: db.branches.filter((b) => b.row_status !== -1).length, status: 'healthy' },
       { table_name: 'programs', row_count: db.programs.length, status: 'healthy' },
       { table_name: 'program_batches', row_count: db.batches.length, status: 'healthy' },
       { table_name: 'program_accesses', row_count: db.programAccesses.length, status: 'healthy' },

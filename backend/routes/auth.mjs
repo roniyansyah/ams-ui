@@ -7,6 +7,7 @@ import {
   hashToken,
   ok,
   sanitizeUser,
+  userIsAdmin,
   verifySecret,
 } from '../auth.mjs';
 import { ensurePointAccount, ensureWalletsForUser, nextId } from '../db.mjs';
@@ -358,14 +359,57 @@ export function createAuthRouter(db, auth, upload) {
   router.get('/branches', (_req, res) => {
     return ok(
       res,
-      db.branches.filter((b) => b.row_status !== -1).map((b) => ({
+      db.branches.filter((b) => b.row_status === 1).map((b) => ({
         id: b.id,
         name: b.name,
         code: b.code,
+        type: b.type || 'Chapter',
+        province: b.province || null,
+        city: b.city || null,
         address: b.address,
         phone: b.phone,
+        front_photo_url: b.front_photo_url || null,
       })),
       'Daftar cabang berhasil dimuat'
+    );
+  });
+
+  // GET /branches/:id (public-safe detail; private metrics/staff/history strictly excluded)
+  router.get('/branches/:id', auth.optionalAuth, (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isFinite(id) || id <= 0) {
+      return fail(res, 'ID cabang tidak valid', 400);
+    }
+    const branch = db.branches.find((b) => b.id === id && b.row_status !== -1);
+    if (!branch) {
+      return fail(res, 'Cabang tidak ditemukan', 404);
+    }
+    const callerIsAdmin = Boolean(req.user && userIsAdmin(req.user));
+    if (branch.row_status !== 1 && !callerIsAdmin) {
+      return fail(res, 'Cabang tidak tersedia untuk publik', 404);
+    }
+
+    return ok(
+      res,
+      {
+        id: branch.id,
+        code: branch.code,
+        name: branch.name,
+        type: branch.type || 'Chapter',
+        province: branch.province || null,
+        city: branch.city || null,
+        address: branch.address || null,
+        maps_url: branch.maps_url || null,
+        front_photo_url: branch.front_photo_url || null,
+        phone: branch.phone || null,
+        operational_whatsapp: branch.operational_whatsapp || branch.phone || null,
+        operational_email: branch.operational_email || null,
+        row_status: branch.row_status,
+        is_active: branch.row_status === 1,
+        created_at: branch.created_at || null,
+        viewer_is_admin: false,
+      },
+      'Informasi publik cabang berhasil dimuat'
     );
   });
 

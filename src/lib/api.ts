@@ -332,6 +332,11 @@ export const apiClient = {
       const response = await api.get<ApiResponse<BranchItem[]>>('/branches');
       return response.data;
     },
+
+    getBranch: async (id: number | string) => {
+      const response = await api.get<ApiResponse<any>>(`/branches/${id}`);
+      return response.data;
+    },
   },
 
   // Sales endpoints
@@ -1235,8 +1240,103 @@ export const apiClient = {
       },
     },
     branches: {
-      list: async () => {
-        const response = await api.get<ApiResponse<any[]>>('/admin/branches');
+      list: async (params?: {
+        search?: string;
+        status?: 'all' | 'active' | 'inactive';
+        type?: 'all' | 'Core' | 'Chapter' | 'Partnership';
+        sort?: string;
+      }) => {
+        const response = await api.get<ApiResponse<any[]>>('/admin/branches', { params });
+        return response.data;
+      },
+      get: async (id: number) => {
+        const response = await api.get<ApiResponse<any>>(`/admin/branches/${id}`);
+        return response.data;
+      },
+      create: async (payload: {
+        code: string;
+        name: string;
+        type?: 'Core' | 'Chapter' | 'Partnership';
+        province?: string | null;
+        city?: string | null;
+        address?: string | null;
+        maps_url?: string | null;
+        front_photo_url?: string | null;
+        phone?: string | null;
+        operational_whatsapp?: string | null;
+        operational_email?: string | null;
+        pj_name?: string | null;
+        pj_phone?: string | null;
+        pj_email?: string | null;
+        expires_at?: string | null;
+        manager_id?: number | null;
+        row_status?: 0 | 1;
+        is_active?: boolean;
+      }) => {
+        const response = await api.post<ApiResponse<any>>('/admin/branches', payload);
+        return response.data;
+      },
+      update: async (
+        id: number,
+        payload: {
+          code?: string;
+          name?: string;
+          type?: 'Core' | 'Chapter' | 'Partnership';
+          province?: string | null;
+          city?: string | null;
+          address?: string | null;
+          maps_url?: string | null;
+          front_photo_url?: string | null;
+          phone?: string | null;
+          operational_whatsapp?: string | null;
+          operational_email?: string | null;
+          pj_name?: string | null;
+          pj_phone?: string | null;
+          pj_email?: string | null;
+          expires_at?: string | null;
+          manager_id?: number | null;
+          row_status?: 0 | 1;
+          is_active?: boolean;
+        }
+      ) => {
+        const response = await api.put<ApiResponse<any>>(`/admin/branches/${id}`, payload);
+        return response.data;
+      },
+      remove: async (id: number) => {
+        const response = await api.delete<ApiResponse<{ id: number; deleted: boolean }>>(`/admin/branches/${id}`);
+        return response.data;
+      },
+      uploadPhoto: async (file: File) => {
+        const formData = new FormData();
+        formData.append('photo', file);
+        const response = await api.post<
+          ApiResponse<{ url: string; original_name?: string; mime_type?: string }>
+        >('/admin/branches/upload-photo', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        return response.data;
+      },
+      assignStaff: async (
+        branchId: number,
+        payload: {
+          role: string;
+          user_id?: number;
+          name?: string;
+          email?: string;
+          phone?: string | null;
+        }
+      ) => {
+        const response = await api.post<ApiResponse<any>>(
+          `/admin/branches/${branchId}/staff`,
+          payload
+        );
+        return response.data;
+      },
+      removeStaff: async (branchId: number, userId: number, role: string) => {
+        const response = await api.delete<ApiResponse<any>>(
+          `/admin/branches/${branchId}/staff/${userId}`,
+          { params: { role } }
+        );
         return response.data;
       },
     },

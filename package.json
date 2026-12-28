@@ -6,7 +6,8 @@
     "dev": "node server.mjs",
     "build": "next build",
     "start": "NODE_ENV=production node server.mjs",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test:program-contract": "node --test tests/program-contract.test.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.0.1",

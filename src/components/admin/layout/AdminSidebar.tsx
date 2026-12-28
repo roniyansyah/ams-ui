@@ -25,6 +25,7 @@ import {
   FileQuestion,
   FileSpreadsheet,
   FileText,
+  FoldVertical,
   FolderTree,
   Globe,
   GraduationCap,
@@ -70,12 +71,12 @@ import {
 } from '@/store/useAdminStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useMenuStore } from '@/store/useMenuStore';
+import { ModeToggle } from '@/components/mode-toggle';
 import type { Menu as MenuType } from '@/types/system';
 import {
   buildMenuTree,
   filterMenuTree,
   getCollapsedMenuItems,
-  getExpandableMenuIds,
 } from './adminSidebarMenu';
 
 const IconMap: Record<string, LucideIcon> = {
@@ -141,19 +142,63 @@ const FALLBACK_ADMIN_MENUS: MenuType[] = [
   { id: -4, name: 'Settings', icon: 'Settings', url: 'admin://view/settings', layout: 'admin', section: 'sidebar', order: 3, parent_id: null },
 ];
 
+function getMenuViewKey(menu: MenuType): string | null {
+  if (menu.url?.startsWith('admin://view/')) {
+    return menu.url.replace('admin://view/', '');
+  }
+  if (menu.url === '/admin/consolidation') {
+    return 'consolidation';
+  }
+  return null;
+}
+
+function findAncestorIdsForView(
+  nodes: MenuType[],
+  activeView: string | null,
+  ancestors: number[] = [],
+): number[] {
+  if (!activeView) return [];
+  for (const node of nodes) {
+    if (getMenuViewKey(node) === activeView) {
+      return ancestors;
+    }
+    const children = node.children ?? [];
+    if (children.length > 0) {
+      const found = findAncestorIdsForView(children, activeView, [...ancestors, node.id]);
+      if (found.length > 0) return found;
+    }
+  }
+  return [];
+}
+
+function nodeContainsView(node: MenuType, activeView: string | null): boolean {
+  if (!activeView) return false;
+  if (getMenuViewKey(node) === activeView) return true;
+  return (node.children ?? []).some((child) => nodeContainsView(child, activeView));
+}
+
 export function AdminSidebar() {
   const {
     addTab,
+    tabs,
+    activeTabId,
     sidebarMobileOpen,
     sidebarOpen,
+    sidebarAccordionMode,
     setSidebarMobileOpen,
     toggleSidebar,
+    toggleSidebarAccordionMode,
   } = useAdminStore();
+  const activeView = React.useMemo(
+    () => tabs.find((tab) => tab.id === activeTabId)?.view ?? null,
+    [tabs, activeTabId],
+  );
   const { logout } = useAuthStore();
   const [isMobile, setIsMobile] = React.useState(false);
   const [expandedMenuIds, setExpandedMenuIds] = React.useState<Set<number>>(
     () => new Set(),
   );
+  const [searchOpen, setSearchOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
   const sidebarRef = React.useRef<HTMLElement>(null);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
@@ -271,14 +316,30 @@ export function AdminSidebar() {
   }, [fetchMenus]);
 
   React.useEffect(() => {
-    const expandableIds = getExpandableMenuIds(menuTree);
+    const activeAncestors = findAncestorIdsForView(menuTree, activeView);
 
+    if (sidebarAccordionMode) {
+      // Accordion ON (desktop & mobile): close everything else and expand only the active tab's group.
+      setExpandedMenuIds(new Set(activeAncestors));
+      return;
+    }
+
+    // Accordion OFF: keep user's last dropdown positions intact.
+    // On initial mount before any manual toggle, ensure active ancestors are visible.
     setExpandedMenuIds((currentIds) => {
-      const nextIds = new Set(currentIds);
-      expandableIds.forEach((id) => nextIds.add(id));
-      return nextIds;
+      if (currentIds.size === 0 && activeAncestors.length > 0) {
+        return new Set(activeAncestors);
+      }
+      return currentIds;
     });
-  }, [menuTree]);
+  }, [menuTree, sidebarAccordionMode, activeView]);
+
+  // Keep mobile drawer synced to the active menu group only when accordion mode is ON.
+  React.useEffect(() => {
+    if (!isMobile || !sidebarMobileOpen || !sidebarAccordionMode) return;
+    const activeAncestors = findAncestorIdsForView(menuTree, activeView);
+    setExpandedMenuIds(new Set(activeAncestors));
+  }, [isMobile, sidebarMobileOpen, sidebarAccordionMode, menuTree, activeView]);
 
   const handleLogout = async () => {
     await logout();
@@ -308,8 +369,16 @@ export function AdminSidebar() {
     }
   };
 
-  const toggleParentMenu = (menuId: number) => {
+  const toggleParentMenu = (menuId: number, depth: number) => {
     setExpandedMenuIds((currentIds) => {
+      if (sidebarAccordionMode && depth === 0) {
+        // Accordion ON (desktop & mobile): opening one top-level group collapses all other groups.
+        if (currentIds.has(menuId)) {
+          return new Set();
+        }
+        return new Set([menuId]);
+      }
+
       const nextIds = new Set(currentIds);
 
       if (nextIds.has(menuId)) {
@@ -322,12 +391,33 @@ export function AdminSidebar() {
     });
   };
 
-  const openMenuSearch = () => {
-    if (!sidebarOpen) {
+  const toggleSearchPanel = () => {
+    if (!isSidebarExpanded) {
       toggleSidebar();
+      setSearchOpen(true);
+      window.requestAnimationFrame(() => searchInputRef.current?.focus());
+      return;
     }
 
-    window.requestAnimationFrame(() => searchInputRef.current?.focus());
+    setSearchOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        window.requestAnimationFrame(() => searchInputRef.current?.focus());
+      } else {
+        setSearchQuery('');
+      }
+      return next;
+    });
+  };
+
+  const handleToggleAccordionMode = () => {
+    const nextMode = !sidebarAccordionMode;
+    toggleSidebarAccordionMode();
+    if (nextMode) {
+      // Immediately collapse all and keep only the active tab's group open.
+      const activeAncestors = findAncestorIdsForView(menuTree, activeView);
+      setExpandedMenuIds(new Set(activeAncestors));
+    }
   };
 
   const renderExpandedMenus = (
@@ -337,34 +427,61 @@ export function AdminSidebar() {
     const Icon = (menu.icon && IconMap[menu.icon]) || LayoutDashboard;
     const hasChildren = menu.children.length > 0;
     const isExpanded = isSearching || expandedMenuIds.has(menu.id);
+    const isActiveLeaf = !hasChildren && getMenuViewKey(menu) === activeView;
+    const hasActiveChild = hasChildren && nodeContainsView(menu, activeView);
     const submenuId = `admin-sidebar-menu-${menu.id}`;
 
     return (
-      <div key={menu.id}>
+      <div key={menu.id} className={cn(hasChildren && depth === 0 && 'mt-2.5')}>
         <Button
           type="button"
-          variant="ghost"
+          variant={isActiveLeaf ? 'default' : 'ghost'}
           className={cn(
-            'h-11 w-full justify-start gap-3 overflow-hidden px-3 md:h-9',
-            hasChildren && depth === 0
-              ? 'mt-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/85 hover:text-foreground'
-              : hasChildren
-                ? 'text-muted-foreground hover:text-foreground'
-                : 'text-foreground',
+            'h-11 w-full justify-start gap-3 overflow-hidden rounded-lg px-3 transition-all md:h-9',
+            isActiveLeaf
+              ? 'bg-primary font-semibold text-primary-foreground shadow-xs hover:bg-primary/90 hover:text-primary-foreground'
+              : hasChildren && depth === 0
+                ? cn(
+                    'border text-[11px] font-bold uppercase tracking-wider shadow-[0_2px_4px_rgba(15,23,42,0.06)] dark:shadow-[0_2px_6px_rgba(0,0,0,0.35)]',
+                    hasActiveChild
+                      ? 'border-chart-2/60 bg-chart-2/20 text-foreground hover:bg-chart-2/25'
+                      : 'border-chart-2/30 bg-chart-2/10 text-foreground/90 hover:border-chart-2/50 hover:bg-chart-2/15 hover:text-foreground',
+                  )
+                : hasChildren
+                  ? cn(
+                      'border',
+                      hasActiveChild
+                        ? 'border-chart-2/50 bg-chart-2/15 font-semibold text-foreground hover:bg-chart-2/20'
+                        : 'border-chart-2/25 bg-chart-2/5 text-foreground/85 hover:bg-chart-2/12 hover:text-foreground',
+                    )
+                  : 'text-foreground/85 hover:bg-primary/10 hover:text-primary',
           )}
-          style={{ paddingLeft: `${12 + depth * 16}px` }}
+          style={{ paddingLeft: `${12 + depth * 10}px` }}
           aria-controls={hasChildren ? submenuId : undefined}
           aria-expanded={hasChildren ? isExpanded : undefined}
+          aria-current={isActiveLeaf ? 'page' : undefined}
           onClick={() => (
-            hasChildren ? toggleParentMenu(menu.id) : openMenu(menu)
+            hasChildren ? toggleParentMenu(menu.id, depth) : openMenu(menu)
           )}
         >
-          <Icon className={cn('shrink-0', hasChildren && depth === 0 ? 'size-3.5 opacity-75' : depth === 0 ? 'size-5' : 'size-4')} />
+          <Icon
+            className={cn(
+              'shrink-0',
+              hasChildren && depth === 0 ? 'size-3.5' : depth === 0 ? 'size-5' : 'size-4',
+              hasChildren && depth === 0 && 'text-chart-2',
+            )}
+          />
           <span className="min-w-0 flex-1 truncate text-left">{menu.name}</span>
+          {hasActiveChild && !isExpanded && (
+            <span
+              className="size-1.5 shrink-0 rounded-full bg-chart-2"
+              aria-hidden="true"
+            />
+          )}
           {hasChildren && (
             <ChevronRight
               className={cn(
-                'size-3.5 shrink-0 opacity-70 transition-transform duration-200',
+                'size-3.5 shrink-0 text-chart-2 transition-transform duration-200',
                 isExpanded && 'rotate-90',
               )}
             />
@@ -383,7 +500,7 @@ export function AdminSidebar() {
             )}
           >
             <div className="min-h-0 overflow-hidden">
-              <div className="flex flex-col gap-1 py-1">
+              <div className="ml-3 mt-1.5 flex flex-col gap-0.5 rounded-r-md border-l-2 border-chart-2/40 bg-transparent pb-1 pl-2">
                 {renderExpandedMenus(menu.children, depth + 1)}
               </div>
             </div>
@@ -393,70 +510,105 @@ export function AdminSidebar() {
     );
   });
 
-  const renderCollapsedMenus = () => collapsedMenuItems.map((menu) => {
-    const Icon = (menu.icon && IconMap[menu.icon]) || FileText;
+  const renderCollapsedMenus = () =>
+    menuTree.map((root, index) => {
+      const hasChildren = root.children.length > 0;
 
-    return (
-      <Button
-        key={menu.id}
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="shrink-0"
-        title={menu.name}
-        aria-label={menu.name}
-        onClick={() => openMenu(menu)}
-      >
-        <Icon className="size-5" />
-      </Button>
-    );
-  });
+      if (!hasChildren) {
+        const Icon = (root.icon && IconMap[root.icon]) || FileText;
+        const isActive = getMenuViewKey(root) === activeView;
+        return (
+          <React.Fragment key={root.id}>
+            <Button
+              type="button"
+              variant={isActive ? 'default' : 'ghost'}
+              size="icon"
+              className={cn(
+                'size-9 shrink-0 rounded-lg transition-colors',
+                isActive
+                  ? 'bg-primary text-primary-foreground shadow-xs hover:bg-primary/90 hover:text-primary-foreground'
+                  : 'text-foreground/75 hover:bg-chart-2/15 hover:text-chart-2',
+              )}
+              title={root.name}
+              aria-label={root.name}
+              aria-current={isActive ? 'page' : undefined}
+              onClick={() => openMenu(root)}
+            >
+              <Icon className="size-5" />
+            </Button>
+            {index < menuTree.length - 1 && (
+              <div
+                className="my-1.5 h-px w-8 bg-chart-2/35"
+                aria-hidden="true"
+              />
+            )}
+          </React.Fragment>
+        );
+      }
+
+      const groupLeaves = getCollapsedMenuItems([root]);
+      if (groupLeaves.length === 0) return null;
+      const groupHasActive = nodeContainsView(root, activeView);
+
+      return (
+        <React.Fragment key={root.id}>
+          <div
+            title={root.name}
+            aria-label={`Grup ${root.name}`}
+            className={cn(
+              'flex flex-col items-center gap-1 rounded-xl border p-1 transition-colors',
+              groupHasActive
+                ? 'border-chart-2/70 bg-chart-2/20 shadow-xs'
+                : 'border-chart-2/30 bg-chart-2/10',
+            )}
+          >
+            {groupLeaves.map((leaf) => {
+              const Icon = (leaf.icon && IconMap[leaf.icon]) || FileText;
+              const isActive = getMenuViewKey(leaf) === activeView;
+              return (
+                <Button
+                  key={leaf.id}
+                  type="button"
+                  variant={isActive ? 'default' : 'ghost'}
+                  size="icon"
+                  className={cn(
+                    'size-8 shrink-0 rounded-lg transition-colors',
+                    isActive
+                      ? 'bg-primary text-primary-foreground shadow-xs hover:bg-primary/90 hover:text-primary-foreground'
+                      : 'text-foreground/75 hover:bg-chart-2/20 hover:text-chart-2',
+                  )}
+                  title={`${root.name} · ${leaf.name}`}
+                  aria-label={leaf.name}
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => openMenu(leaf)}
+                >
+                  <Icon className="size-4" />
+                </Button>
+              );
+            })}
+          </div>
+          {index < menuTree.length - 1 && (
+            <div
+              className="my-1.5 h-px w-8 bg-chart-2/35"
+              aria-hidden="true"
+            />
+          )}
+        </React.Fragment>
+      );
+    });
 
   const showNoResults = isSearching && visibleMenus.length === 0;
 
   const expandedNavigation = (
-    <>
-      <div className="relative">
-        <Search
-          aria-hidden="true"
-          className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-        />
-        <Input
-          ref={searchInputRef}
-          type="search"
-          value={searchQuery}
-          placeholder="Cari menu..."
-          aria-label="Cari menu"
-          className="h-10 bg-background pl-9 pr-11 md:h-9 md:pr-9"
-          onChange={(event) => setSearchQuery(event.target.value)}
-        />
-        {searchQuery && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="absolute right-0 top-0 size-11 md:size-9"
-            aria-label="Hapus pencarian menu"
-            onClick={() => {
-              setSearchQuery('');
-              searchInputRef.current?.focus();
-            }}
-          >
-            <X className="size-4" />
-          </Button>
-        )}
-      </div>
-
-      <nav aria-label="Menu admin" className="mt-3 flex flex-col gap-1">
-        {showNoResults ? (
-          <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-            Menu &quot;{searchQuery.trim()}&quot; tidak ditemukan.
-          </p>
-        ) : (
-          renderExpandedMenus(visibleMenus)
-        )}
-      </nav>
-    </>
+    <nav aria-label="Menu admin" className="flex flex-col gap-1">
+      {showNoResults ? (
+        <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+          Menu &quot;{searchQuery.trim()}&quot; tidak ditemukan.
+        </p>
+      ) : (
+        renderExpandedMenus(visibleMenus)
+      )}
+    </nav>
   );
 
   const collapsedNavigation = (
@@ -464,16 +616,6 @@ export function AdminSidebar() {
       aria-label="Menu admin ringkas"
       className="flex flex-col items-center gap-1"
     >
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        title="Cari menu"
-        aria-label="Cari menu"
-        onClick={openMenuSearch}
-      >
-        <Search className="size-5" />
-      </Button>
       {renderCollapsedMenus()}
     </nav>
   );
@@ -580,9 +722,103 @@ export function AdminSidebar() {
           </Button>
         </div>
 
+        {/* Sticky Sidebar Utility Bar (below Logo, does not scroll): Search + ModeToggle + Accordion ON/OFF (hidden when minimized) */}
+        {isSidebarExpanded && (
+          <div className="w-full shrink-0 border-b border-border/60 bg-card/95 px-3 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <Button
+                type="button"
+                variant={searchOpen || isSearching ? 'secondary' : 'outline'}
+                size="icon"
+                onClick={toggleSearchPanel}
+                aria-expanded={searchOpen || isSearching}
+                aria-label="Cari menu sidebar"
+                title={searchOpen ? 'Tutup pencarian menu' : 'Cari menu'}
+                className={cn(
+                  'size-9 shrink-0 rounded-lg border-border transition-colors',
+                  (searchOpen || isSearching) && 'border-primary/40 bg-primary/10 text-primary hover:bg-primary/15',
+                )}
+              >
+                <Search className="size-4" />
+              </Button>
+
+              <ModeToggle className="size-9 shrink-0 rounded-lg border border-border bg-background text-foreground hover:bg-muted" />
+
+              <button
+                type="button"
+                onClick={handleToggleAccordionMode}
+                aria-pressed={sidebarAccordionMode}
+                title={
+                  sidebarAccordionMode
+                    ? 'Mode Accordion ON: hanya 1 grup menu terbuka (klik untuk matikan)'
+                    : 'Mode Accordion OFF: setiap dropdown bertahan di posisi terakhirnya (klik untuk aktifkan)'
+                }
+                className={cn(
+                  'inline-flex h-9 flex-1 items-center justify-between gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
+                  sidebarAccordionMode
+                    ? 'border-chart-2/45 bg-chart-2/15 text-foreground hover:bg-chart-2/20'
+                    : 'border-border bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                  <FoldVertical className={cn('size-3.5 shrink-0', sidebarAccordionMode && 'text-chart-2')} />
+                  <span className="truncate">Accordion</span>
+                </span>
+                <span
+                  className={cn(
+                    'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide',
+                    sidebarAccordionMode
+                      ? 'bg-chart-2 text-white'
+                      : 'bg-background text-muted-foreground border border-border',
+                  )}
+                >
+                  {sidebarAccordionMode ? 'ON' : 'OFF'}
+                </span>
+              </button>
+            </div>
+
+            {(searchOpen || isSearching) && (
+              <div className="relative mt-2">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  ref={searchInputRef}
+                  type="search"
+                  value={searchQuery}
+                  placeholder="Cari menu..."
+                  aria-label="Cari menu"
+                  className="h-9 bg-background pl-8 pr-9 text-xs"
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      setSearchQuery('');
+                      setSearchOpen(false);
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="absolute right-0 top-0 size-9"
+                  aria-label="Tutup dan hapus pencarian menu"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSearchOpen(false);
+                  }}
+                >
+                  <X className="size-3.5" />
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+
         <div
           className={cn(
-            'min-h-0 w-full flex-1 overscroll-contain overflow-y-auto px-3 py-4',
+            'min-h-0 w-full flex-1 overscroll-contain overflow-y-auto px-3 py-3',
             isSidebarExpanded ? 'md:px-3' : 'md:px-2',
           )}
         >

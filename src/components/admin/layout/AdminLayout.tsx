@@ -7,6 +7,16 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { cn } from '@/lib/utils';
 import { AdminSidebar } from './AdminSidebar';
 import { AdminHeader } from './AdminHeader';
+import { AlertTriangle, CopyX, ArrowRight } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { PageLoader } from '@/components/ui/loaders';
 import PlaceholderView from '../views/PlaceholderView';
 
@@ -34,6 +44,7 @@ const RolesPermissionsView = lazyView(() => import('../views/RolesPermissions/vi
 const MenuManagementView = lazyView(() => import('../views/MenuManagement/view'));
 const ColorPaletteView = lazyView(() => import('../views/ColorPalette/view'));
 const ConsolidationView = lazyView(() => import('../views/Consolidation/view'));
+const BranchesView = lazyView(() => import('../views/Branches/view'));
 const AssessmentContextsView = lazyView(() => import('../views/AssessmentContexts/view'));
 const AssessmentQuestionsView = lazyView(() => import('../views/AssessmentQuestions/view'));
 const ComponentAssessmentsView = lazyView(() => import('../views/ComponentAssessments/view'));
@@ -78,7 +89,7 @@ const ViewMap: Record<string, React.ComponentType<any>> = {
   'menus': MenuManagementView,
   'colorpalette': ColorPaletteView,
   'consolidation': ConsolidationView,
-  'branches': ConsolidationView,
+  'branches': BranchesView,
   'assessment-contexts': AssessmentContextsView,
   'assessment-questions': AssessmentQuestionsView,
   'component-assessments': ComponentAssessmentsView,
@@ -166,7 +177,16 @@ const ViewPermissions: Record<string, string[]> = {
 };
 
 export default function AdminLayout() {
-  const { sidebarOpen, tabs, activeTabId } = useAdminStore();
+  const {
+    sidebarOpen,
+    tabs,
+    activeTabId,
+    pendingTab,
+    tabWarningThreshold,
+    confirmOpenPendingTab,
+    closeOthersAndOpenPendingTab,
+    dismissPendingTab,
+  } = useAdminStore();
   const user = useAuthStore((state) => state.user);
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
@@ -219,6 +239,76 @@ export default function AdminLayout() {
           </div>
         </main>
       </div>
+
+      {/* Tab Limit Warning Dialog (triggered when opening 6th or 11th tab) */}
+      <Dialog
+        open={Boolean(pendingTab && tabWarningThreshold)}
+        onOpenChange={(open) => {
+          if (!open) dismissPendingTab();
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <div className="mb-1 flex items-center gap-2.5">
+              <div
+                className={cn(
+                  'flex size-10 shrink-0 items-center justify-center rounded-xl border',
+                  tabWarningThreshold === 10
+                    ? 'border-destructive/30 bg-destructive/10 text-destructive'
+                    : 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                )}
+              >
+                <AlertTriangle className="size-5" />
+              </div>
+              <div>
+                <DialogTitle className="text-base font-semibold">
+                  {tabWarningThreshold === 10
+                    ? 'Tab Terbuka Sudah Mencapai 10'
+                    : 'Tab Terbuka Sudah Mencapai 5'}
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  Saat ini ada <strong>{tabs.length} tab</strong> yang sedang terbuka.
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            Anda hendak membuka tab{' '}
+            <strong className="text-foreground">{pendingTab?.title}</strong>. Terlalu banyak tab
+            terbuka dapat membuat navigasi kurang rapi, terutama di layar mobile. Pilih tindakan di
+            bawah ini:
+          </p>
+
+          <DialogFooter className="flex flex-col gap-2 pt-2 sm:flex-col">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={closeOthersAndOpenPendingTab}
+              className="w-full justify-center"
+            >
+              <CopyX className="mr-2 size-4" />
+              Tutup Tab Lainnya
+            </Button>
+            <Button
+              type="button"
+              onClick={confirmOpenPendingTab}
+              className="w-full justify-center"
+            >
+              Lanjutkan Membuka Tab Berikutnya
+              <ArrowRight className="ml-2 size-4" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={dismissPendingTab}
+              className="w-full justify-center text-xs text-muted-foreground"
+            >
+              Batal
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
