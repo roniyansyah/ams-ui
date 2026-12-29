@@ -350,7 +350,7 @@ export default function ComponentSchedulesView() {
     if (!transferTarget || !transferMentorId) return;
     try {
       await apiService.assessment.transferSessionMentor(transferTarget.id, {
-        new_mentor_id: Number(transferMentorId),
+        mentor_id: Number(transferMentorId),
         reason: transferReason.trim() || 'Pengalihan mentor pengganti oleh Admin',
       });
       setTransferTarget(null);
@@ -367,7 +367,7 @@ export default function ComponentSchedulesView() {
     if (!photoTarget || !photoUrl.trim()) return;
     try {
       await apiService.assessment.saveSessionDocPhoto(photoTarget.id, {
-        documentation_photo_url: photoUrl.trim(),
+        photo_url: photoUrl.trim(),
       });
       setPhotoTarget(null);
       setPhotoUrl('');
