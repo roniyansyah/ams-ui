@@ -1,23 +1,75 @@
 'use client';
 
-import React, { Suspense, useState, use, useEffect } from 'react';
+import React, { Suspense, useEffect, useState, use } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
+import {
+  AlertTriangle,
+  Award,
+  CheckCircle2,
+  Clock,
+  Info,
+  KeyRound,
+  Layers,
+  Lock,
+  Maximize2,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { AlertTriangle, CheckCircle, Clock, Info } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { PageLoader, Spinner } from '@/components/ui/loaders';
 import { apiClient } from '@/lib/api';
-import { Spinner, PageLoader } from '@/components/ui/loaders';
-import { alertActions } from '@/store/useAlertStore';
 import { getErrorMessage } from '@/lib/get-error-message';
+import { alertActions } from '@/store/useAlertStore';
+import type { ExamSectionMeta, ExamSecurityChecklist } from '@/types/cbt';
 
-interface ExamPackage {
+interface ExamPackageDetail {
   id: number;
   name: string;
+  code?: string;
+  description?: string | null;
   level: string;
   duration_minutes: number;
-  randomize: boolean;
-  show_result_mode: string;
+  timer_mode?: string;
+  passing_grade?: number;
+  question_count?: number;
+  visual_mode?: string;
+  scoring_mode?: string;
+  irt_config?: { engine?: string; model?: string; output_scale?: string };
+  prevent_backtracking?: boolean;
+  enforce_section_timer?: boolean;
+  randomize?: boolean;
+  show_result_mode?: string;
+  explanation_policy?: string;
+  reward_points?: number;
+  sections?: ExamSectionMeta[];
+  security_checklist?: ExamSecurityChecklist;
+}
+
+function getScoringLabel(mode?: string, irtConfig?: ExamPackageDetail['irt_config']): string {
+  switch (String(mode || 'same_weight').toLowerCase()) {
+    case 'irt_classical':
+      return irtConfig?.engine === 'ctt'
+        ? 'CTT Proporsional'
+        : `IRT ${String(irtConfig?.model || '2pl').toUpperCase()}`;
+    case 'scale_score':
+    case 'scale_tkp':
+      return 'Skala Poin (TKP)';
+    case 'custom_weight':
+      return 'Bobot Kustom per Soal';
+    default:
+      return 'Bobot Sama';
+  }
+}
+
+function getVisualModeLabel(mode?: string): string {
+  if (mode === 'utbk') return 'Mode UTBK (Split Stimulus)';
+  if (mode === 'cpns') return 'Mode CAT CPNS';
+  return 'Mode Standar';
 }
 
 function ExamStartContent({ params }: { params: Promise<{ packageId: string }> }) {
@@ -25,10 +77,12 @@ function ExamStartContent({ params }: { params: Promise<{ packageId: string }> }
   const router = useRouter();
   const searchParams = useSearchParams();
   const programAccessId = Number(searchParams.get('program_access_id'));
+
   const [isLoading, setIsLoading] = useState(false);
   const [isFetching, setIsFetching] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [examPackage, setExamPackage] = useState<ExamPackage | null>(null);
+  const [examPackage, setExamPackage] = useState<ExamPackageDetail | null>(null);
+  const [tokenCode, setTokenCode] = useState('');
 
   useEffect(() => {
     const fetchPackage = async () => {
@@ -45,25 +99,38 @@ function ExamStartContent({ params }: { params: Promise<{ packageId: string }> }
           setError('Ujian tidak ditemukan.');
         }
       } catch (err: any) {
-        console.error('Fetch package error:', err);
-        setError('Gagal memuat informasi ujian.');
+        setError(getErrorMessage(err, 'Gagal memuat informasi ujian.'));
       } finally {
         setIsFetching(false);
       }
     };
-    fetchPackage();
+    void fetchPackage();
   }, [packageId, programAccessId]);
 
+  const requireToken = Boolean(examPackage?.security_checklist?.require_token);
+  const security = examPackage?.security_checklist || {};
+
   const handleStartExam = async () => {
+    if (requireToken && !tokenCode.trim()) {
+      const message = 'Masukkan Token Ujian dari pengawas terlebih dahulu.';
+      setError(message);
+      alertActions.error('Token diperlukan', message);
+      return;
+    }
+
     setIsLoading(true);
     setError(null);
     try {
-      const res = await apiClient.cbt.startExam(parseInt(packageId), programAccessId);
+      const res = await apiClient.cbt.startExam(
+        parseInt(packageId, 10),
+        programAccessId,
+        tokenCode.trim() ? tokenCode.trim().toUpperCase() : undefined
+      );
       if (res.success && res.data) {
-        const { attempt_id } = res.data;
+        const { attempt_id, restored } = res.data;
         alertActions.success(
-          'Ujian berhasil dimulai',
-          `${examPackage?.name || `Paket ujian #${packageId}`} telah dimulai.`
+          restored ? 'Melanjutkan sesi ujian' : 'Ujian berhasil dimulai',
+          `${examPackage?.name || `Paket ujian #${packageId}`} siap dikerjakan.`
         );
         router.push(`/exams/session/${attempt_id}`);
       } else {
@@ -87,69 +154,184 @@ function ExamStartContent({ params }: { params: Promise<{ packageId: string }> }
   if (error && !examPackage) {
     return (
       <div className="container max-w-3xl py-12">
-         <Alert variant="destructive">
-            <AlertTriangle className="h-4 w-4" />
-            <AlertTitle>Error</AlertTitle>
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-          <Button variant="outline" className="mt-4" onClick={() => router.back()}>
-            Kembali
-          </Button>
+        <Alert variant="destructive">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertTitle>Error</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+        <Button variant="outline" className="mt-4" onClick={() => router.back()}>
+          Kembali
+        </Button>
       </div>
     );
   }
 
+  const totalQuestions =
+    examPackage?.question_count ??
+    examPackage?.sections?.reduce((sum, s) => sum + (s.question_count || 0), 0) ??
+    0;
+
   return (
-    <div className="container max-w-3xl py-12">
+    <div className="container mx-auto max-w-3xl px-4 py-10">
       <Card>
-        <CardHeader>
-          <CardTitle className="text-2xl">{examPackage?.name || 'Konfirmasi Ujian'}</CardTitle>
-          <CardDescription>
-            Harap baca petunjuk di bawah ini sebelum memulai ujian.
-          </CardDescription>
+        <CardHeader className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline" className="uppercase">{examPackage?.level}</Badge>
+            {examPackage?.code && (
+              <Badge variant="secondary" className="font-mono text-[11px]">{examPackage.code}</Badge>
+            )}
+            <Badge variant="outline">{getVisualModeLabel(examPackage?.visual_mode)}</Badge>
+            <Badge variant="outline" className="border-chart-3/40 text-chart-3">
+              {getScoringLabel(examPackage?.scoring_mode, examPackage?.irt_config)}
+            </Badge>
+          </div>
+          <div>
+            <CardTitle className="text-2xl">{examPackage?.name || 'Konfirmasi Ujian'}</CardTitle>
+            <CardDescription className="mt-1">
+              {examPackage?.description || 'Harap baca petunjuk dan aturan keamanan di bawah ini sebelum memulai ujian.'}
+            </CardDescription>
+          </div>
         </CardHeader>
+
         <CardContent className="space-y-6">
           {error && (
             <Alert variant="destructive">
               <AlertTriangle className="h-4 w-4" />
-              <AlertTitle>Error</AlertTitle>
+              <AlertTitle>Perhatian</AlertTitle>
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
 
-          <div className="bg-muted p-4 rounded-lg space-y-2">
-            <h3 className="font-semibold flex items-center">
-              <Info className="h-4 w-4 mr-2" /> Detail Ujian
+          {/* Key Stats */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-lg border bg-muted/40 p-3">
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Clock className="size-3.5" /> Durasi
+              </div>
+              <div className="mt-1 text-base font-bold tabular-nums">
+                {examPackage?.timer_mode === 'no_limit'
+                  ? 'Tanpa Batas'
+                  : `${examPackage?.duration_minutes ?? 0} Menit`}
+              </div>
+            </div>
+            <div className="rounded-lg border bg-muted/40 p-3">
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Layers className="size-3.5" /> Jumlah Soal
+              </div>
+              <div className="mt-1 text-base font-bold tabular-nums">{totalQuestions} Soal</div>
+            </div>
+            <div className="rounded-lg border bg-muted/40 p-3">
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Award className="size-3.5" /> Batas Lulus
+              </div>
+              <div className="mt-1 text-base font-bold tabular-nums">{examPackage?.passing_grade ?? 60}</div>
+            </div>
+            <div className="rounded-lg border bg-muted/40 p-3">
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Sparkles className="size-3.5" /> Reward Lulus
+              </div>
+              <div className="mt-1 text-base font-bold tabular-nums">+{examPackage?.reward_points ?? 50} Poin</div>
+            </div>
+          </div>
+
+          {/* Section Breakdown */}
+          {Array.isArray(examPackage?.sections) && examPackage.sections.length > 0 && (
+            <div className="space-y-2 rounded-lg border p-4">
+              <h3 className="flex items-center text-sm font-semibold">
+                <Layers className="mr-2 size-4" /> Struktur Sub-Tes ({examPackage.sections.length})
+              </h3>
+              <div className="divide-y">
+                {examPackage.sections.map((sec, idx) => (
+                  <div key={sec.id ?? idx} className="flex items-center justify-between py-2 text-sm">
+                    <span className="font-medium">
+                      {idx + 1}. {sec.subject}
+                    </span>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {sec.question_count} soal
+                      {sec.section_timer_minutes ? ` · ${sec.section_timer_minutes} mnt` : ''}
+                      {sec.transition_mode === 'intermission_break' && sec.break_duration_seconds > 0
+                        ? ` · jeda ${sec.break_duration_seconds} dtk`
+                        : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Security & Proctoring Rules */}
+          <div className="space-y-2.5 rounded-lg border bg-muted/30 p-4">
+            <h3 className="flex items-center text-sm font-semibold">
+              <ShieldCheck className="mr-2 size-4 text-chart-3" /> Aturan Keamanan &amp; Pengawasan
             </h3>
-            <ul className="list-disc list-inside text-sm text-muted-foreground space-y-1 ml-1">
-              <li>Durasi: {examPackage?.duration_minutes} Menit</li>
-              <li>Level: <span className="uppercase">{examPackage?.level}</span></li>
-              {/* <li>Jumlah Soal: 100 Soal</li> */}
-              <li>Tipe: Pilihan Ganda (MCQ)</li>
+            <div className="flex flex-wrap gap-2">
+              <Badge variant={security.block_tab_switch !== false ? 'default' : 'outline'} className="text-xs">
+                Deteksi Pindah Tab
+              </Badge>
+              {security.fullscreen_lock && (
+                <Badge variant="outline" className="text-xs border-amber-500/40 text-amber-700 dark:text-amber-400">
+                  <Maximize2 className="mr-1 size-3" /> Wajib Fullscreen
+                </Badge>
+              )}
+              {security.disable_copy_paste && (
+                <Badge variant="outline" className="text-xs border-amber-500/40 text-amber-700 dark:text-amber-400">
+                  <Lock className="mr-1 size-3" /> Anti Copy-Paste
+                </Badge>
+              )}
+              {examPackage?.prevent_backtracking && (
+                <Badge variant="outline" className="text-xs border-rose-500/40 text-rose-700 dark:text-rose-400">
+                  Tidak Bisa Kembali ke Soal Sebelumnya
+                </Badge>
+              )}
+              {requireToken && (
+                <Badge variant="outline" className="text-xs border-chart-2/40 text-chart-2">
+                  <KeyRound className="mr-1 size-3" /> Wajib Token Pengawas
+                </Badge>
+              )}
+            </div>
+            <ul className="list-inside list-decimal space-y-1 pt-1 text-xs text-muted-foreground">
+              <li>Pastikan koneksi internet stabil selama mengerjakan ujian.</li>
+              <li>Jawaban dan tanda ragu-ragu tersimpan otomatis ke server.</li>
+              <li>Aktivitas keluar tab atau fullscreen tercatat di log pengawas (Live Proctoring).</li>
+              {examPackage?.scoring_mode === 'irt_classical' && (
+                <li>Skor akhir menggunakan kalibrasi IRT/CTT setelah ujian dipublikasikan oleh Admin.</li>
+              )}
             </ul>
           </div>
 
-          <div className="space-y-2">
-            <h3 className="font-semibold">Petunjuk Pengerjaan:</h3>
-            <ul className="list-decimal list-inside text-sm text-muted-foreground space-y-2">
-              <li>Pastikan koneksi internet Anda stabil.</li>
-              <li>Waktu akan berjalan otomatis saat Anda menekan tombol "Mulai Ujian".</li>
-              <li>Anda dapat melewati soal dan kembali lagi nanti selama waktu masih tersedia.</li>
-              <li>Jawaban akan tersimpan secara otomatis.</li>
-              <li>Jika waktu habis, jawaban akan disubmit secara otomatis.</li>
-              <li>Dilarang membuka tab lain atau melakukan kecurangan selama ujian berlangsung.</li>
-            </ul>
-          </div>
+          {/* Token Gate */}
+          {requireToken && (
+            <div className="space-y-2 rounded-lg border border-chart-2/40 bg-chart-2/5 p-4">
+              <Label htmlFor="exam-token" className="flex items-center gap-1.5 text-sm font-semibold">
+                <KeyRound className="size-4 text-chart-2" /> Token Ujian (Wajib)
+              </Label>
+              <Input
+                id="exam-token"
+                value={tokenCode}
+                onChange={(e) => setTokenCode(e.target.value.toUpperCase())}
+                placeholder="Contoh: ARKN-2026"
+                className="font-mono uppercase tracking-widest"
+                autoComplete="off"
+              />
+              <p className="text-xs text-muted-foreground">
+                Minta token aktif kepada pengawas atau admin sesi ujian Anda.
+              </p>
+            </div>
+          )}
 
-          <Alert>
-            <Clock className="h-4 w-4" />
-            <AlertTitle>Waktu Pengerjaan</AlertTitle>
-            <AlertDescription>
-              Waktu ujian adalah {examPackage?.duration_minutes} menit. Tidak ada penambahan waktu jika Anda terlambat memulai.
-            </AlertDescription>
-          </Alert>
+          {examPackage?.timer_mode !== 'no_limit' && (
+            <Alert>
+              <Info className="h-4 w-4" />
+              <AlertTitle>Waktu Pengerjaan</AlertTitle>
+              <AlertDescription>
+                Timer berjalan otomatis selama {examPackage?.duration_minutes} menit. Jika waktu habis,
+                ujian akan dikumpulkan secara otomatis.
+              </AlertDescription>
+            </Alert>
+          )}
         </CardContent>
-        <CardFooter className="flex justify-between">
+
+        <CardFooter className="flex justify-between gap-3">
           <Button variant="outline" onClick={() => router.back()}>
             Kembali
           </Button>
@@ -160,7 +342,7 @@ function ExamStartContent({ params }: { params: Promise<{ packageId: string }> }
               </>
             ) : (
               <>
-                <CheckCircle className="mr-2 h-4 w-4" /> Mulai Ujian Sekarang
+                <CheckCircle2 className="mr-2 h-4 w-4" /> Mulai Ujian Sekarang
               </>
             )}
           </Button>
@@ -171,5 +353,9 @@ function ExamStartContent({ params }: { params: Promise<{ packageId: string }> }
 }
 
 export default function ExamStartPage(props: { params: Promise<{ packageId: string }> }) {
-  return <Suspense fallback={<PageLoader message="Memuat detail ujian…" />}><ExamStartContent params={props.params} /></Suspense>;
+  return (
+    <Suspense fallback={<PageLoader message="Memuat detail ujian…" />}>
+      <ExamStartContent params={props.params} />
+    </Suspense>
+  );
 }

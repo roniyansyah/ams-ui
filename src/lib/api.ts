@@ -682,26 +682,32 @@ export const apiClient = {
       const response = await api.get<ApiResponse<any>>(`/exams/packages/${id}`, { params: { program_access_id: programAccessId } });
       return response.data;
     },
-    startExam: async (packageId: number, programAccessId: number) => {
-      const response = await api.post<ApiResponse<ExamSession>>('/exams/start', { package_id: packageId, program_access_id: programAccessId });
-      return response.data;
-    },
-
-    getQuestions: async (attemptId: number) => {
-      const response = await api.get<ApiResponse<Question[]>>(`/exams/${attemptId}/questions`);
-      return response.data;
-    },
-
-    saveAnswer: async (attemptId: number, questionId: number, answer: string) => {
-      const response = await api.post<ApiResponse<null>>(`/exams/${attemptId}/answers`, {
-        question_id: questionId,
-        answer,
+    startExam: async (packageId: number, programAccessId: number, tokenCode?: string) => {
+      const response = await api.post<ApiResponse<ExamSession>>('/exams/start', {
+        package_id: packageId,
+        program_access_id: programAccessId,
+        ...(tokenCode ? { token_code: tokenCode } : {}),
       });
       return response.data;
     },
 
+    getQuestions: async (attemptId: number) => {
+      const response = await api.get<ApiResponse<Question[]> & { meta?: import('../types/cbt').ExamMeta }>(
+        `/exams/${attemptId}/questions`
+      );
+      return response.data;
+    },
+
+    saveAnswer: async (attemptId: number, questionId: number, answer?: any, flagged?: boolean) => {
+      const payload: Record<string, any> = { question_id: questionId };
+      if (answer !== undefined) payload.answer = answer;
+      if (flagged !== undefined) payload.flagged = flagged;
+      const response = await api.post<ApiResponse<null>>(`/exams/${attemptId}/answers`, payload);
+      return response.data;
+    },
+
     submitExam: async (attemptId: number) => {
-      const response = await api.post<ApiResponse<{ score: number; submitted_at: string }>>(`/exams/${attemptId}/submit`);
+      const response = await api.post<ApiResponse<{ score: number; raw_score?: number; percentage?: number; passed?: boolean; is_irt_pending?: boolean; reward_points?: number; submitted_at: string }>>(`/exams/${attemptId}/submit`);
       return response.data;
     },
 

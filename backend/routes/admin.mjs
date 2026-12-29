@@ -1449,23 +1449,113 @@ export function createAdminRouter(db, auth, upload) {
     const prog = db.programs.find((p) => p.id === Number(req.params.id));
     if (!prog) return fail(res, 'Program tidak ditemukan', 404);
     const comps = Array.isArray(req.body?.components) ? req.body.components : [];
+    const sanitizeConfig = (code, raw) => {
+      const cfg = raw && typeof raw === 'object' ? { ...raw } : {};
+      const lc = String(code || '').toLowerCase();
+      if (lc.includes('certificate') && cfg.certificate_rules && typeof cfg.certificate_rules === 'object') {
+        const cr = cfg.certificate_rules;
+        cfg.certificate_rules = {
+          template_id: cr.template_id ? Number(cr.template_id) : null,
+          min_cbt_score: Math.max(0, Math.min(100, Number(cr.min_cbt_score ?? 60))),
+          min_attendance_percentage: Math.max(0, Math.min(100, Number(cr.min_attendance_percentage ?? 80))),
+          requires_manual_approval: Boolean(cr.requires_manual_approval ?? true),
+          auto_issue_on_complete: Boolean(cr.auto_issue_on_complete ?? false),
+        };
+      }
+      if ((lc.includes('forum') || lc.includes('discussion')) && cfg.forum_rules && typeof cfg.forum_rules === 'object') {
+        const fr = cfg.forum_rules;
+        cfg.forum_rules = {
+          group_title: String(fr.group_title || '').trim(),
+          whatsapp_group_link: String(fr.whatsapp_group_link || '').trim(),
+          auto_create_queue: fr.auto_create_queue !== false,
+          notify_on_enroll: Boolean(fr.notify_on_enroll ?? true),
+        };
+      }
+      if (lc.includes('participant') && cfg.participant_rules && typeof cfg.participant_rules === 'object') {
+        const pr = cfg.participant_rules;
+        cfg.participant_rules = {
+          enrollment_type: pr.enrollment_type === 'double' ? 'double' : 'single',
+          default_group_role: pr.default_group_role === 'member' ? 'member' : 'leader',
+          max_enrolled_limit: Math.max(1, Number(pr.max_enrolled_limit ?? 30)),
+          access_lifetime_type: ['30d', '90d', 'lifetime'].includes(pr.access_lifetime_type) ? pr.access_lifetime_type : '90d',
+          auto_generate_invite_code: pr.auto_generate_invite_code !== false,
+          match_method: ['auto', 'invitation_code', 'whatsapp_manual'].includes(pr.match_method) ? pr.match_method : 'invitation_code',
+        };
+      }
+      if ((lc.includes('meeting') || lc.includes('schedule') || lc.includes('consultation')) && cfg.schedule_rules && typeof cfg.schedule_rules === 'object') {
+        const sr = cfg.schedule_rules;
+        cfg.schedule_rules = {
+          delivery_mode: ['ONLINE', 'OFFLINE', 'HYBRID'].includes(sr.delivery_mode) ? sr.delivery_mode : 'ONLINE',
+          mentor_assignment_mode: ['ADMIN', 'STUDENT', 'HYBRID'].includes(sr.mentor_assignment_mode) ? sr.mentor_assignment_mode : 'ADMIN',
+          default_duration_minutes: Math.max(15, Number(sr.default_duration_minutes ?? 90)),
+          allow_fallback_mentor_transfer: sr.allow_fallback_mentor_transfer !== false,
+          require_doc_photo: Boolean(sr.require_doc_photo ?? false),
+          attendance_required: Boolean(sr.attendance_required ?? true),
+        };
+      }
+      if ((lc.includes('link') || lc.includes('external_resource') || lc.includes('download')) && cfg.link_rules && typeof cfg.link_rules === 'object') {
+        const lr = cfg.link_rules;
+        cfg.link_rules = {
+          is_locked_by_installment: Boolean(lr.is_locked_by_installment ?? false),
+          visible_to_students: lr.visible_to_students !== false,
+          open_in_new_tab: lr.open_in_new_tab !== false,
+          mentor_id: lr.mentor_id ? Number(lr.mentor_id) : null,
+          sort_order: Math.max(0, Number(lr.sort_order ?? 1)),
+        };
+      }
+      if (lc.includes('shipping') && cfg.shipping_rules && typeof cfg.shipping_rules === 'object') {
+        const sh = cfg.shipping_rules;
+        cfg.shipping_rules = {
+          require_shipping_address: sh.require_shipping_address !== false,
+          fulfillment_mode: ['branch_pickup', 'courier', 'both'].includes(sh.fulfillment_mode) ? sh.fulfillment_mode : 'courier',
+          weight_grams: Math.max(0, Number(sh.weight_grams ?? 0)),
+          sku_code: String(sh.sku_code || '').trim(),
+        };
+      }
+      return cfg;
+    };
+
     prog.components = comps.map((c, idx) => {
       const def = db.componentDefinitions.find((d) => d.id === Number(c.component_definition_id));
+      const code = def?.code || 'custom';
       return {
         id: c.id || prog.id * 100 + idx + 1,
         definition_id: def?.id || c.component_definition_id,
         component_definition_id: def?.id || c.component_definition_id,
-        code: def?.code || 'custom',
+        code,
         name: def?.name || 'Komponen',
         handler_template: def?.handler_template || 'INFORMATION',
         icon: def?.icon || 'Layers',
         is_enabled: Boolean(c.is_enabled),
         label: c.label || def?.name || 'Komponen',
         sort_order: Number(c.sort_order ?? idx + 1),
-        configuration: c.configuration || {},
+        configuration: sanitizeConfig(code, c.configuration),
       };
     });
-    return ok(res, prog.components, 'Komponen program diperbarui');
+
+    const activeCodes = prog.components.filter((c) => c.is_enabled).map((c) => String(c.code || '').toLowerCase());
+    const hasSchedule = activeCodes.some((c) => c.includes('meeting') || c.includes('schedule'));
+    const hasAttendance = activeCodes.some((c) => c === 'attendance' || c.endsWith('_attendance') && !c.includes('qr'));
+    const warnings = [];
+    if (activeCodes.some((c) => c.includes('qr_attendance')) && !hasAttendance) {
+      warnings.push({ code: 'qr_attendance', message: 'QR Attendance memerlukan komponen Attendance aktif.' });
+    }
+    if (hasAttendance && !hasSchedule) {
+      warnings.push({ code: 'attendance', message: 'Attendance memerlukan komponen Meeting / Schedule aktif.' });
+    }
+    if (activeCodes.some((c) => c.includes('consultation')) && !hasSchedule) {
+      warnings.push({ code: 'consultation', message: 'Consultation memerlukan komponen Schedule / Meeting aktif.' });
+    }
+    if (activeCodes.some((c) => c.includes('certificate')) && !prog.completion_rule) {
+      const certComp = prog.components.find((c) => c.is_enabled && String(c.code).toLowerCase().includes('certificate'));
+      const hasInlineRule = Number(certComp?.configuration?.certificate_rules?.min_cbt_score || 0) > 0
+        || Number(certComp?.configuration?.certificate_rules?.min_attendance_percentage || 0) > 0;
+      if (!hasInlineRule) {
+        warnings.push({ code: 'certificate', message: 'Certificate disarankan memiliki completion rule atau ambang nilai/kehadiran.' });
+      }
+    }
+
+    return ok(res, prog.components, 'Komponen program diperbarui', 200, warnings.length ? { meta: { warnings } } : undefined);
   });
 
   router.put('/admin/programs/:id/relations', auth.requireAuth, auth.requireAdmin, (req, res) => {
@@ -2475,19 +2565,64 @@ export function createAdminRouter(db, auth, upload) {
   });
 
   // ---- Certificates ----
-  router.get('/admin/certificates/templates', auth.requireAuth, auth.requireAdmin, (_req, res) => {
-    return ok(res, db.certificateTemplates, 'Certificate templates retrieved');
+  const normalizeCertificateTemplate = (tpl) => {
+    const program = tpl.program_id
+      ? db.programs.find((p) => p.id === Number(tpl.program_id)) || null
+      : null;
+    const certificatesCount = db.certificates.filter(
+      (c) => Number(c.certificate_template_id) === Number(tpl.id)
+    ).length;
+    return {
+      ...tpl,
+      serial_prefix: String(tpl.serial_prefix || 'ARK/PRG'),
+      signer_name: String(tpl.signer_name || tpl.signatory_name || ''),
+      signer_title: String(tpl.signer_title || tpl.signatory_title || 'Direktur Akademik'),
+      background_image_url: tpl.background_image_url ?? tpl.background_url ?? null,
+      min_cbt_score: Number.isFinite(Number(tpl.min_cbt_score)) ? Number(tpl.min_cbt_score) : 60,
+      min_attendance_percentage: Number.isFinite(Number(tpl.min_attendance_percentage))
+        ? Number(tpl.min_attendance_percentage)
+        : 80,
+      requires_manual_approval: Boolean(tpl.requires_manual_approval ?? true),
+      allow_shared_serial: Boolean(tpl.allow_shared_serial ?? false),
+      is_active: Boolean(tpl.is_active ?? true),
+      certificates_count: certificatesCount,
+      program: program ? { id: program.id, name: program.name } : null,
+    };
+  };
+
+  router.get('/admin/certificates/templates', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const search = String(req.query.search || '').trim().toLowerCase();
+    let list = db.certificateTemplates.map(normalizeCertificateTemplate);
+    if (search) {
+      list = list.filter(
+        (t) =>
+          t.name.toLowerCase().includes(search) ||
+          t.serial_prefix.toLowerCase().includes(search) ||
+          t.signer_name.toLowerCase().includes(search)
+      );
+    }
+    return ok(res, list, 'Certificate templates retrieved');
   });
   router.post('/admin/certificates/templates', auth.requireAuth, auth.requireAdmin, (req, res) => {
-    const tpl = { id: nextId(db.certificateTemplates), is_active: true, created_at: new Date().toISOString(), ...req.body };
+    const tpl = {
+      id: nextId(db.certificateTemplates),
+      is_active: true,
+      serial_prefix: 'ARK/PRG',
+      min_cbt_score: 60,
+      min_attendance_percentage: 80,
+      requires_manual_approval: true,
+      allow_shared_serial: false,
+      created_at: new Date().toISOString(),
+      ...req.body,
+    };
     db.certificateTemplates.unshift(tpl);
-    return ok(res, tpl, 'Template dibuat', 201);
+    return ok(res, normalizeCertificateTemplate(tpl), 'Template dibuat', 201);
   });
   router.put('/admin/certificates/templates/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
     const tpl = db.certificateTemplates.find((t) => t.id === Number(req.params.id));
     if (!tpl) return fail(res, 'Template tidak ditemukan', 404);
     safePatch(tpl, req.body, { id: tpl.id });
-    return ok(res, tpl, 'Template diperbarui');
+    return ok(res, normalizeCertificateTemplate(tpl), 'Template diperbarui');
   });
   router.delete('/admin/certificates/templates/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
     const idx = db.certificateTemplates.findIndex((t) => t.id === Number(req.params.id));

@@ -103,16 +103,16 @@ export default function ComponentCertificatesView() {
     setEditing(tpl);
     setForm({
       program_id: tpl.program_id ? String(tpl.program_id) : '',
-      name: tpl.name,
-      serial_prefix: tpl.serial_prefix,
-      signer_name: tpl.signer_name,
-      signer_title: tpl.signer_title,
+      name: tpl.name || '',
+      serial_prefix: tpl.serial_prefix || 'ARK/PRG',
+      signer_name: tpl.signer_name || '',
+      signer_title: tpl.signer_title || 'Direktur Akademik',
       background_image_url: tpl.background_image_url || '',
-      min_cbt_score: Number(tpl.min_cbt_score),
-      min_attendance_percentage: Number(tpl.min_attendance_percentage),
-      requires_manual_approval: tpl.requires_manual_approval,
+      min_cbt_score: Number(tpl.min_cbt_score ?? 60),
+      min_attendance_percentage: Number(tpl.min_attendance_percentage ?? 80),
+      requires_manual_approval: Boolean(tpl.requires_manual_approval ?? true),
       allow_shared_serial: Boolean(tpl.allow_shared_serial),
-      is_active: tpl.is_active,
+      is_active: Boolean(tpl.is_active ?? true),
     });
     setModalOpen(true);
   };
@@ -227,14 +227,14 @@ export default function ComponentCertificatesView() {
                     <div>
                   <h3 className="font-semibold text-sm text-foreground">{tpl.name}</h3>
                   <p className="font-mono text-xs text-muted-foreground">
-                    {tpl.serial_prefix.replace(/[^A-Za-z0-9-]+/g, '-').toUpperCase()}-YYYYMM-...
+                    {(tpl.serial_prefix || 'ARK/PRG').replace(/[^A-Za-z0-9-]+/g, '-').toUpperCase()}-YYYYMM-...
                   </p>
                     </div>
                   </div>
                   <Badge
                     className={
                       tpl.is_active
-                        ? 'bg-[#EDF3EC] text-[#346538] border-[#D5E5D3] dark:bg-emerald-950/50 dark:text-emerald-300'
+                        ? 'bg-chart-2/15 text-chart-2 border-chart-2/30'
                         : 'bg-muted text-muted-foreground border-border'
                     }
                   >
@@ -250,7 +250,7 @@ export default function ComponentCertificatesView() {
                   <div className="flex justify-between">
                     <span>Syarat CBT &amp; Presensi</span>
                     <span className="font-mono text-foreground">
-                      &ge; {tpl.min_cbt_score} | &ge; {tpl.min_attendance_percentage}%
+                      &ge; {tpl.min_cbt_score ?? 60} | &ge; {tpl.min_attendance_percentage ?? 80}%
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -261,7 +261,7 @@ export default function ComponentCertificatesView() {
                   </div>
                   <div className="flex justify-between">
                     <span>Penanda Tangan</span>
-                    <span className="text-foreground">{tpl.signer_name}</span>
+                    <span className="text-foreground">{tpl.signer_name || '-'}</span>
                   </div>
                   <div className="flex justify-between">
                     <span>Format Nomor Seri</span>

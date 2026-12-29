@@ -21,7 +21,7 @@ import {
   getIndonesianDayName,
   normalizeSlotStatus,
 } from '../services/scheduleRecurrence.mjs';
-import { scoreSingleAttempt } from '../services/irtEngine.mjs';
+import { evaluateQuestionAnswer, scoreSingleAttempt } from '../services/irtEngine.mjs';
 
 function hydrateAccess(db, access) {
   const program = db.programs.find((p) => p.id === access.program_id);
@@ -2097,7 +2097,36 @@ export function createWorkspaceRouter(db, auth) {
   router.get('/exams/packages/:id', auth.requireAuth, (req, res) => {
     const pkg = db.examPackages.find((p) => p.id === Number(req.params.id));
     if (!pkg) return fail(res, 'Paket ujian tidak ditemukan', 404);
-    return ok(res, pkg, 'Detail paket ujian berhasil dimuat');
+    const activeProg = pkg.program_id ? db.programs.find((pr) => Number(pr.id) === Number(pkg.program_id)) : null;
+    const deliveryRules =
+      (activeProg?.components || []).find((c) => c.configuration?.delivery_rules)?.configuration?.delivery_rules || {};
+    const sections = Array.isArray(pkg.sections)
+      ? pkg.sections.map((s, idx) => ({
+          id: s.id ?? idx + 1,
+          subject: s.subject || `Sub-Tes ${idx + 1}`,
+          section_timer_minutes: s.section_timer_minutes ?? null,
+          transition_mode: s.transition_mode || 'direct_continuous',
+          break_duration_seconds: Number(s.break_duration_seconds || 0),
+          question_count: Array.isArray(s.question_ids) ? s.question_ids.length : 0,
+        }))
+      : [];
+    return ok(
+      res,
+      {
+        ...pkg,
+        question_count: Array.isArray(pkg.question_ids) ? pkg.question_ids.length : 0,
+        sections,
+        security_checklist: {
+          require_token: Boolean(deliveryRules.security_checklist?.require_token),
+          fullscreen_lock: Boolean(deliveryRules.security_checklist?.fullscreen_lock ?? deliveryRules.security_checklist?.fullscreen),
+          block_tab_switch: deliveryRules.security_checklist?.block_tab_switch !== false,
+          disable_copy_paste: Boolean(deliveryRules.security_checklist?.disable_copy_paste ?? deliveryRules.security_checklist?.block_copy_paste),
+        },
+        explanation_policy: deliveryRules.explanation_policy || 'immediate',
+        reward_points: Number(deliveryRules.reward_points ?? 50),
+      },
+      'Detail paket ujian berhasil dimuat'
+    );
   });
 
   router.post('/exams/start', auth.requireAuth, (req, res) => {
@@ -2231,11 +2260,11 @@ export function createWorkspaceRouter(db, auth) {
         extra_time_seconds: Number(attempt.extra_time_seconds || 0),
         proctor_status: attempt.proctor_status,
         paused_at: attempt.paused_at || null,
-        security_checklist: deliveryRules?.security_checklist || {
-          require_token: false,
-          fullscreen_lock: false,
-          block_tab_switch: true,
-          disable_copy_paste: false,
+        security_checklist: {
+          require_token: Boolean(deliveryRules?.security_checklist?.require_token),
+          fullscreen_lock: Boolean(deliveryRules?.security_checklist?.fullscreen_lock ?? deliveryRules?.security_checklist?.fullscreen),
+          block_tab_switch: deliveryRules?.security_checklist?.block_tab_switch !== false,
+          disable_copy_paste: Boolean(deliveryRules?.security_checklist?.disable_copy_paste ?? deliveryRules?.security_checklist?.block_copy_paste),
         },
         sections: (pkg?.sections || []).map((s, idx) => ({
           id: s.id ?? idx + 1,
@@ -2342,11 +2371,12 @@ export function createWorkspaceRouter(db, auth) {
     const pkg = db.examPackages.find((p) => p.id === attempt.package_id);
     const prog = pkg?.program_id ? db.programs.find((pr) => Number(pr.id) === Number(pkg.program_id)) : null;
     const deliveryRules = (prog?.components || []).find((c) => c.configuration?.delivery_rules)?.configuration?.delivery_rules || {};
-    const explanationPolicy = deliveryRules.explanation_policy || 'after_submit';
+    const explanationPolicy = deliveryRules.explanation_policy || 'immediate';
     const isPublished = Boolean(attempt.is_published || pkg?.results_published_at || pkg?.scoring_mode !== 'irt_classical');
     const canShowReview =
+      explanationPolicy === 'immediate' ||
       explanationPolicy === 'after_submit' ||
-      (explanationPolicy === 'after_program_ends' && isPublished);
+      ((explanationPolicy === 'after_window' || explanationPolicy === 'after_program_ends' || explanationPolicy === 'manual') && isPublished);
 
     const questionsById = new Map(db.questions.map((q) => [Number(q.id), q]));
     const computed = scoreSingleAttempt({
@@ -2360,34 +2390,49 @@ export function createWorkspaceRouter(db, auth) {
       ? (attempt.answers || []).map((a) => {
           const q = questionsById.get(Number(a.question_id));
           const topic = q?.learning_topic_id ? db.learningTopics.find((t) => Number(t.id) === Number(q.learning_topic_id)) : null;
+          const evalRes = q ? evaluateQuestionAnswer(q, a.user_answer) : { is_correct: null, option_key: null };
           return {
             question_id: a.question_id,
+            type: q?.type || 'single_choice',
             stem: q?.stem || '',
+            stem_format: q?.stem_format || 'markdown',
             user_answer: a.user_answer,
             correct_answer: q?.answer_key ?? q?.correct_answer ?? null,
+            is_correct: evalRes.is_correct,
             explanation: q?.explanation || q?.pembahasan || null,
+            explanation_format: q?.explanation_format || 'markdown',
             learning_topic: topic?.name || null,
           };
         })
       : [];
+
+    const pct = computed.percentage;
+    const grade =
+      Array.isArray(deliveryRules.grade_ranges) && deliveryRules.grade_ranges.length > 0
+        ? (deliveryRules.grade_ranges.find((g) => pct >= Number(g.min) && pct <= Number(g.max))?.label ?? null)
+        : null;
 
     return ok(
       res,
       {
         attempt_id: attempt.id,
         package_id: attempt.package_id,
+        program_access_id: attempt.program_access_id ?? null,
         package_name: pkg?.name || 'Ujian CBT',
         scoring_mode: pkg?.scoring_mode || 'same_weight',
         irt_model: pkg?.irt_config?.model || null,
         output_scale: pkg?.irt_config?.output_scale || '0_100',
         raw_score: attempt.raw_score ?? computed.raw_score,
         final_score: attempt.final_score ?? attempt.score_total ?? computed.percentage,
+        theta_estimate: attempt.theta_estimate ?? null,
         score_total: isPublished ? (attempt.final_score ?? attempt.score_total ?? computed.percentage) : (attempt.raw_score ?? computed.raw_score),
-        percentage: computed.percentage,
+        percentage: pct,
         passing_grade: Number(pkg?.passing_grade ?? 60),
+        grade,
         passed: Boolean(attempt.passed),
         is_published: isPublished,
-        reward_points: attempt.passed ? (deliveryRules.reward_points ?? 50) : 0,
+        reward_points: attempt.passed ? Number(deliveryRules.reward_points ?? 50) : 0,
+        tab_switch_count: Number(attempt.tab_switch_count ?? 0),
         explanation_policy: explanationPolicy,
         section_breakdown: attempt.section_breakdown || computed.section_breakdown,
         review,

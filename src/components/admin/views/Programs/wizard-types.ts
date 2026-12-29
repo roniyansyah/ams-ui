@@ -48,6 +48,54 @@ export interface AssessmentDeliveryRules {
   };
 }
 
+export interface CertificateDeliveryRules {
+  template_id?: number | null;
+  min_cbt_score?: number;
+  min_attendance_percentage?: number;
+  requires_manual_approval?: boolean;
+  auto_issue_on_complete?: boolean;
+}
+
+export interface ForumDeliveryRules {
+  group_title?: string;
+  whatsapp_group_link?: string;
+  auto_create_queue?: boolean;
+  notify_on_enroll?: boolean;
+}
+
+export interface ParticipantDeliveryRules {
+  enrollment_type?: 'single' | 'double';
+  default_group_role?: 'leader' | 'member';
+  max_enrolled_limit?: number;
+  access_lifetime_type?: '30d' | '90d' | 'lifetime';
+  auto_generate_invite_code?: boolean;
+  match_method?: 'auto' | 'invitation_code' | 'whatsapp_manual';
+}
+
+export interface ScheduleDeliveryRules {
+  delivery_mode?: 'ONLINE' | 'OFFLINE' | 'HYBRID';
+  mentor_assignment_mode?: 'ADMIN' | 'STUDENT' | 'HYBRID';
+  default_duration_minutes?: number;
+  allow_fallback_mentor_transfer?: boolean;
+  require_doc_photo?: boolean;
+  attendance_required?: boolean;
+}
+
+export interface LinkDeliveryRules {
+  is_locked_by_installment?: boolean;
+  visible_to_students?: boolean;
+  open_in_new_tab?: boolean;
+  mentor_id?: number | null;
+  sort_order?: number;
+}
+
+export interface ShippingDeliveryRules {
+  require_shipping_address?: boolean;
+  fulfillment_mode?: 'branch_pickup' | 'courier' | 'both';
+  weight_grams?: number;
+  sku_code?: string;
+}
+
 export interface ComponentContentConfig {
   content_type?: ComponentContentType;
   title?: string;
@@ -63,6 +111,12 @@ export interface ComponentContentConfig {
   is_published?: boolean;
   is_preview?: boolean;
   delivery_rules?: AssessmentDeliveryRules;
+  certificate_rules?: CertificateDeliveryRules;
+  forum_rules?: ForumDeliveryRules;
+  participant_rules?: ParticipantDeliveryRules;
+  schedule_rules?: ScheduleDeliveryRules;
+  link_rules?: LinkDeliveryRules;
+  shipping_rules?: ShippingDeliveryRules;
 }
 
 export interface ProgramComponentDraft {

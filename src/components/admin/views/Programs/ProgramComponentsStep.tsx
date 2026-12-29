@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Blocks,
   Calendar,
   Check,
@@ -20,11 +21,14 @@ import {
   Layers,
   Link as LinkIcon,
   Loader2,
+  MessageSquare,
+  PackageCheck,
   Plus,
   Radio,
   Search,
   Sparkles,
   Trash2,
+  Users,
   Video,
   X,
   Folder,
@@ -44,26 +48,51 @@ import type { ComponentContentConfig, ComponentContentType, ProgramComponentDraf
 import { parseGoogleDriveUrl, isPdfUrl } from '@/lib/media';
 import { MediaContentViewer } from '@/components/shared/MediaContentViewer';
 import { AssessmentDeliveryRulesPanel } from './AssessmentDeliveryRulesPanel';
+import {
+  CertificateDeliveryRulesPanel,
+  ForumDeliveryRulesPanel,
+  LinkDeliveryRulesPanel,
+  ParticipantDeliveryRulesPanel,
+  ScheduleDeliveryRulesPanel,
+  ShippingDeliveryRulesPanel,
+} from './ComponentDeliveryRulesPanels';
+import {
+  findDependentComponents,
+  resolveComponentRuleKind,
+  summarizeComponentRules,
+  validateComponentDependencies,
+} from './component-dependencies';
 
 function getComponentIcon(code: string) {
-  switch (code) {
-    case 'schedule':
-    case 'meeting':
-      return <Calendar className="size-4 text-emerald-500" />;
-    case 'material':
-    case 'reading':
-      return <FileText className="size-4 text-blue-500" />;
-    case 'media':
-    case 'video':
-      return <Video className="size-4 text-purple-500" />;
-    case 'assessment':
-    case 'exam':
-      return <Radio className="size-4 text-amber-500" />;
-    case 'certificate':
-      return <GraduationCap className="size-4 text-rose-500" />;
-    default:
-      return <Blocks className="size-4 text-primary" />;
+  const c = code.toLowerCase();
+  if (c.includes('schedule') || c.includes('meeting') || c.includes('consultation')) {
+    return <Calendar className="size-4 text-chart-4" />;
   }
+  if (c.includes('material') || c.includes('reading')) {
+    return <FileText className="size-4 text-chart-2" />;
+  }
+  if (c.includes('media') || c.includes('video')) {
+    return <Video className="size-4 text-primary" />;
+  }
+  if (c.includes('assessment') || c.includes('exam') || c.includes('quiz')) {
+    return <Radio className="size-4 text-chart-3" />;
+  }
+  if (c.includes('certificate')) {
+    return <GraduationCap className="size-4 text-chart-4" />;
+  }
+  if (c.includes('forum') || c.includes('discussion')) {
+    return <MessageSquare className="size-4 text-chart-3" />;
+  }
+  if (c.includes('participant')) {
+    return <Users className="size-4 text-chart-2" />;
+  }
+  if (c.includes('link') || c.includes('external_resource')) {
+    return <LinkIcon className="size-4 text-chart-5" />;
+  }
+  if (c.includes('shipping')) {
+    return <PackageCheck className="size-4 text-chart-2" />;
+  }
+  return <Blocks className="size-4 text-primary" />;
 }
 
 function formatBytes(bytes?: number): string {
@@ -181,6 +210,11 @@ export function ProgramComponentsStep({ state, setState, definitions, programId 
     });
   }, [state.components, definitions]);
 
+  const dependencyIssues = useMemo(
+    () => validateComponentDependencies(state, definitions),
+    [state, definitions]
+  );
+
   // Handle adding a new component instance
   const handleAddComponent = (definitionId: number) => {
     const definition = definitions.find((d) => d.id === definitionId);
@@ -220,12 +254,38 @@ export function ProgramComponentsStep({ state, setState, definitions, programId 
 
   // Toggle on/off for specific instance
   const handleToggle = (instanceKey: string, checked: boolean) => {
+    if (!checked) {
+      const target = state.components.find((c) => c.instanceKey === instanceKey);
+      if (target) {
+        const dependents = findDependentComponents(target, state.components, definitions);
+        if (dependents.length > 0) {
+          alertActions.error(
+            'Ketergantungan Komponen',
+            `Menonaktifkan komponen ini memengaruhi prasyarat untuk: ${dependents.join(', ')}.`
+          );
+        }
+      }
+    }
     setState((current) => ({
       ...current,
       components: current.components.map((comp) =>
         comp.instanceKey === instanceKey ? { ...comp, isEnabled: checked } : comp
       ),
     }));
+  };
+
+  const handleEnablePrerequisite = (codes?: string[]) => {
+    if (!codes || codes.length === 0) return;
+    const targetDef = definitions.find(
+      (d) => d.is_available && codes.some((c) => d.code.toLowerCase().includes(c))
+    );
+    if (!targetDef) return;
+    const existing = state.components.find((c) => c.componentDefinitionId === targetDef.id);
+    if (existing) {
+      handleToggle(existing.instanceKey, true);
+      return;
+    }
+    handleAddComponent(targetDef.id);
   };
 
   // Update custom label for instance
@@ -487,6 +547,53 @@ export function ProgramComponentsStep({ state, setState, definitions, programId 
         </div>
       </div>
 
+      {/* FR-COMP-003 Dependency Validation Banner */}
+      {dependencyIssues.length > 0 && (
+        <div className="rounded-xl border border-chart-4/40 bg-chart-4/5 p-4 space-y-2.5">
+          <div className="flex items-center gap-2 text-xs font-bold text-foreground">
+            <AlertTriangle className="size-4 text-chart-4 shrink-0" />
+            <span>Pemeriksaan Ketergantungan &amp; Aturan Komponen (FR-COMP-003)</span>
+            <Badge variant="outline" className="text-[10px] border-chart-4/40 text-chart-4 ml-auto">
+              {dependencyIssues.length} perhatian
+            </Badge>
+          </div>
+          <div className="grid gap-2">
+            {dependencyIssues.map((issue) => {
+              const canAutoFix = Boolean(
+                issue.requiredDefinitionCodes?.length &&
+                  definitions.some(
+                    (d) =>
+                      d.is_available &&
+                      issue.requiredDefinitionCodes?.some((c) => d.code.toLowerCase().includes(c))
+                  )
+              );
+              return (
+                <div
+                  key={issue.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <span className="font-semibold text-foreground">{issue.sourceLabel}:</span>{' '}
+                    <span className="text-muted-foreground">{issue.message}</span>
+                  </div>
+                  {canAutoFix && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleEnablePrerequisite(issue.requiredDefinitionCodes)}
+                      className="h-7 text-[11px] shrink-0"
+                    >
+                      Aktifkan {issue.requiredLabel || 'Prasyarat'}
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Component Add Control */}
       <div className="rounded-xl border border-border bg-card p-5">
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
@@ -747,6 +854,16 @@ export function ProgramComponentsStep({ state, setState, definitions, programId 
                         {config.duration_minutes} mnt
                       </span>
                     ) : null}
+
+                    {summarizeComponentRules(component, definition?.code).map((summaryBadge) => (
+                      <Badge
+                        key={summaryBadge}
+                        variant="outline"
+                        className="text-[10px] py-0 px-1.5 border-primary/30 text-foreground bg-background"
+                      >
+                        {summaryBadge}
+                      </Badge>
+                    ))}
 
                     {config.is_published !== undefined && (
                       <Badge
@@ -1234,17 +1351,81 @@ export function ProgramComponentsStep({ state, setState, definitions, programId 
                         </div>
                       </div>
 
-                      {/* Assessment Layer 3 Delivery Rules */}
-                      {(definition?.code?.toLowerCase().includes('assessment') ||
-                        definition?.code?.toLowerCase().includes('exam') ||
-                        definition?.code?.toLowerCase().includes('quiz')) && (
-                        <AssessmentDeliveryRulesPanel
-                          value={config.delivery_rules || {}}
-                          onChange={(next) =>
-                            handleContentConfigChange(component.instanceKey, { delivery_rules: next })
-                          }
-                        />
-                      )}
+                      {/* Layer 3 Component Delivery Rules */}
+                      {(() => {
+                        const kind = resolveComponentRuleKind(definition?.code);
+                        if (kind === 'assessment') {
+                          return (
+                            <AssessmentDeliveryRulesPanel
+                              value={config.delivery_rules || {}}
+                              onChange={(next) =>
+                                handleContentConfigChange(component.instanceKey, { delivery_rules: next })
+                              }
+                            />
+                          );
+                        }
+                        if (kind === 'certificate') {
+                          return (
+                            <CertificateDeliveryRulesPanel
+                              value={config.certificate_rules || {}}
+                              onChange={(next) =>
+                                handleContentConfigChange(component.instanceKey, { certificate_rules: next })
+                              }
+                            />
+                          );
+                        }
+                        if (kind === 'forum') {
+                          return (
+                            <ForumDeliveryRulesPanel
+                              value={config.forum_rules || {}}
+                              onChange={(next) =>
+                                handleContentConfigChange(component.instanceKey, { forum_rules: next })
+                              }
+                            />
+                          );
+                        }
+                        if (kind === 'participant') {
+                          return (
+                            <ParticipantDeliveryRulesPanel
+                              value={config.participant_rules || {}}
+                              onChange={(next) =>
+                                handleContentConfigChange(component.instanceKey, { participant_rules: next })
+                              }
+                            />
+                          );
+                        }
+                        if (kind === 'schedule') {
+                          return (
+                            <ScheduleDeliveryRulesPanel
+                              value={config.schedule_rules || {}}
+                              onChange={(next) =>
+                                handleContentConfigChange(component.instanceKey, { schedule_rules: next })
+                              }
+                            />
+                          );
+                        }
+                        if (kind === 'link') {
+                          return (
+                            <LinkDeliveryRulesPanel
+                              value={config.link_rules || {}}
+                              onChange={(next) =>
+                                handleContentConfigChange(component.instanceKey, { link_rules: next })
+                              }
+                            />
+                          );
+                        }
+                        if (kind === 'shipping') {
+                          return (
+                            <ShippingDeliveryRulesPanel
+                              value={config.shipping_rules || {}}
+                              onChange={(next) =>
+                                handleContentConfigChange(component.instanceKey, { shipping_rules: next })
+                              }
+                            />
+                          );
+                        }
+                        return null;
+                      })()}
 
                       {/* Done closing button */}
                       <div className="flex justify-end pt-1">
