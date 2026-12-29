@@ -2,7 +2,19 @@
 
 import React from 'react';
 
-export type ContentFormat = 'auto' | 'html' | 'markdown' | 'latex';
+export type ContentFormat =
+  | 'auto'
+  | 'html'
+  | 'markdown'
+  | 'latex'
+  | 'xml'
+  | 'svg'
+  | 'yaml'
+  | 'json'
+  | 'css'
+  | 'js';
+
+const PLAIN_CODE_FORMATS = new Set<ContentFormat>(['xml', 'svg', 'yaml', 'json', 'css', 'js']);
 
 const ALLOWED_TAGS = new Set([
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
@@ -585,6 +597,9 @@ function renderNode(node: HtmlNode, key: string, insideCode = false): React.Reac
 
 export function normalizeToRenderableHtml(raw: string, format: ContentFormat = 'auto'): string {
   const detected = format === 'auto' ? detectContentFormat(raw) : format;
+  if (PLAIN_CODE_FORMATS.has(detected)) {
+    return `<pre><code>${escapeHtml(raw || '')}</code></pre>`;
+  }
   if (detected === 'markdown') return markdownToSafeHtml(raw);
   if (detected === 'latex') return latexDocToSafeHtml(raw);
   return stripDangerousHtml(raw);
@@ -599,13 +614,32 @@ export function SafeHtmlRenderer({
   format?: ContentFormat;
   className?: string;
 }) {
+  const isPlainCode = PLAIN_CODE_FORMATS.has(format);
   const nodes = React.useMemo(() => {
+    if (isPlainCode) return [];
     const normalized = normalizeToRenderableHtml(html || '', format);
     return parseHtmlToTree(normalized);
-  }, [html, format]);
+  }, [html, format, isPlainCode]);
 
   if (!html || !html.trim()) {
     return <p className="text-sm italic text-muted-foreground">Konten halaman belum diisi.</p>;
   }
+
+  if (isPlainCode) {
+    return (
+      <div className={className}>
+        <div className="overflow-hidden rounded-xl border border-slate-700/70 bg-slate-950 text-slate-100 shadow-inner">
+          <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-4 py-2 text-[11px] font-mono uppercase tracking-wider text-slate-400">
+            <span>{format}</span>
+            <span>Kode Terformat (Aman)</span>
+          </div>
+          <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-slate-100">
+            <code>{html}</code>
+          </pre>
+        </div>
+      </div>
+    );
+  }
+
   return <div className={className}>{nodes.map((node, idx) => renderNode(node, `n-${idx}`))}</div>;
 }

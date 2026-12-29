@@ -50,6 +50,8 @@ const AssessmentContextsView = lazyView(() => import('../views/AssessmentContext
 const AssessmentQuestionsView = lazyView(() => import('../views/AssessmentQuestions/view'));
 const ComponentAssessmentsView = lazyView(() => import('../views/ComponentAssessments/view'));
 const ComponentCertificatesView = lazyView(() => import('../views/ComponentCertificates/view'));
+const ComponentForumsView = lazyView(() => import('../views/ComponentForums/view'));
+const ComponentParticipantsView = lazyView(() => import('../views/ComponentParticipants/view'));
 const MonitorProctoringView = lazyView(() => import('../views/MonitorProctoring/view'));
 const MonitorAnalysisView = lazyView(() => import('../views/MonitorAnalysis/view'));
 const MonitorAssessmentResultsView = lazyView(() => import('../views/MonitorAssessmentResults/view'));
@@ -109,6 +111,8 @@ const ViewMap: Record<string, React.ComponentType<any>> = {
   'schedule-physical-room': SchedulePhysicalRoomView,
   'component-schedules': ComponentSchedulesView,
   'component-links': ComponentLinksView,
+  'component-forums': ComponentForumsView,
+  'component-participants': ComponentParticipantsView,
   'database-manager': DatabaseManagerView,
   'finance-orders': FinanceOrdersView,
   'finance-invoices': FinanceInvoices,

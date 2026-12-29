@@ -107,7 +107,15 @@ const FORMAT_OPTIONS: Array<{ value: ContentFormat; label: string }> = [
   { value: 'html', label: 'HTML' },
   { value: 'markdown', label: 'Markdown' },
   { value: 'latex', label: 'LaTeX' },
+  { value: 'xml', label: 'XML' },
+  { value: 'svg', label: 'SVG' },
+  { value: 'yaml', label: 'YAML' },
+  { value: 'json', label: 'JSON' },
+  { value: 'css', label: 'CSS' },
+  { value: 'js', label: 'JS' },
 ];
+
+const PLAIN_CODE_FORMATS = new Set<ContentFormat>(['xml', 'svg', 'yaml', 'json', 'css', 'js']);
 
 const HTML_SNIPPETS: Array<{ label: string; text: string }> = [
   { label: '+ Subjudul (H2)', text: '\n<h2>Judul Bagian Baru</h2>\n' },
@@ -143,6 +151,28 @@ const LATEX_SNIPPETS: Array<{ label: string; text: string }> = [
   { label: '+ Sigma (\\sum)', text: '$$\\sum_{i=1}^{n} x_i$$' },
   { label: '+ Integral (\\int)', text: '$$\\int_{a}^{b} f(x) dx$$' },
 ];
+
+const STRUCTURED_SNIPPETS: Partial<Record<ContentFormat, Array<{ label: string; text: string }>>> = {
+  xml: [
+    { label: '+ Header XML', text: '<?xml version="1.0" encoding="UTF-8"?>\n' },
+    { label: '+ Item', text: '<item id="1">\n  <title>Judul</title>\n</item>\n' },
+  ],
+  svg: [
+    { label: '+ Kanvas SVG', text: '<svg viewBox="0 0 120 60" width="120" height="60" xmlns="http://www.w3.org/2000/svg">\n  <rect x="4" y="4" width="112" height="52" rx="10" fill="#1f6c9f" />\n  <text x="60" y="35" text-anchor="middle" fill="#fff" font-size="14">Arkanin</text>\n</svg>\n' },
+  ],
+  yaml: [
+    { label: '+ Blok Konfigurasi', text: 'program:\n  name: Arkanin\n  active: true\n  tags:\n    - snbt\n    - cpns\n' },
+  ],
+  json: [
+    { label: '+ Objek JSON', text: '{\n  "title": "Contoh Data",\n  "active": true,\n  "items": [1, 2, 3]\n}\n' },
+  ],
+  css: [
+    { label: '+ Rule CSS', text: '.card {\n  padding: 16px;\n  border-radius: 12px;\n}\n' },
+  ],
+  js: [
+    { label: '+ Fungsi JS', text: 'function greet(name) {\n  return `Halo, ${name}`;\n}\n' },
+  ],
+};
 
 interface ContentPageEditorProps {
   initialData?: ContentPageRecord | null;
@@ -215,6 +245,12 @@ export function ContentPageEditor({ initialData, onCancel, onSave }: ContentPage
       visualDirtyRef.current = false;
       setAutoConvertedFrom(null);
     } else if (editorMode === 'code') {
+      if (PLAIN_CODE_FORMATS.has(contentFormat)) {
+        rawSourceBackupRef.current = content;
+        setAutoConvertedFrom(null);
+        setShowPreview(true);
+        return;
+      }
       const eff = contentFormat === 'auto' ? detectContentFormat(content) : contentFormat;
       if (eff === 'markdown' || eff === 'latex') {
         rawSourceBackupRef.current = content;
@@ -280,12 +316,14 @@ export function ContentPageEditor({ initialData, onCancel, onSave }: ContentPage
     const finalTitle = title.trim();
     const finalSlug = toSlug(slug || finalTitle);
 
-    let finalContent = stripDangerousHtml(content);
     let finalFormat: ContentFormat = contentFormat;
+    let finalContent = PLAIN_CODE_FORMATS.has(finalFormat) ? content : stripDangerousHtml(content);
 
     if (editorMode === 'visual' && visualRef.current) {
       if (!visualDirtyRef.current && rawSourceBackupRef.current !== null) {
-        finalContent = stripDangerousHtml(rawSourceBackupRef.current);
+        finalContent = PLAIN_CODE_FORMATS.has(finalFormat)
+          ? rawSourceBackupRef.current
+          : stripDangerousHtml(rawSourceBackupRef.current);
       } else {
         finalContent = stripDangerousHtml(visualRef.current.innerHTML);
         if (autoConvertedFrom) finalFormat = 'html';
@@ -326,11 +364,12 @@ export function ContentPageEditor({ initialData, onCancel, onSave }: ContentPage
   };
 
   const activeSnippets =
-    detectedFormat === 'latex'
+    STRUCTURED_SNIPPETS[detectedFormat] ||
+    (detectedFormat === 'latex'
       ? LATEX_SNIPPETS
       : detectedFormat === 'markdown'
         ? MARKDOWN_SNIPPETS
-        : HTML_SNIPPETS;
+        : HTML_SNIPPETS);
 
   const liveSlug = toSlug(slug || title) || 'slug-halaman';
 
@@ -508,14 +547,14 @@ export function ContentPageEditor({ initialData, onCancel, onSave }: ContentPage
                 </div>
 
                 {editorMode === 'code' && (
-                  <div className="inline-flex items-center gap-0.5 rounded-xl border border-chart-3/30 bg-background p-0.5">
+                  <div className="flex flex-wrap items-center gap-0.5 rounded-xl border border-chart-3/30 bg-background p-0.5">
                     {FORMAT_OPTIONS.map((opt) => (
                       <button
                         key={opt.value}
                         type="button"
                         onClick={() => setContentFormat(opt.value)}
                         className={cn(
-                          'rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors',
+                          'rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors',
                           contentFormat === opt.value
                             ? 'bg-chart-2 text-white shadow-sm dark:text-slate-950'
                             : 'text-muted-foreground hover:text-foreground'
@@ -616,7 +655,7 @@ export function ContentPageEditor({ initialData, onCancel, onSave }: ContentPage
               <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-muted/40 px-3 py-2">
                 <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
                   <FileCode2 className="size-3.5 text-chart-3" />
-                  Snippet {detectedFormat === 'latex' ? 'LaTeX' : detectedFormat === 'markdown' ? 'Markdown' : 'HTML'}:
+                  Snippet {detectedFormat.toUpperCase()}:
                 </span>
                 {activeSnippets.map((sn) => (
                   <button
@@ -680,7 +719,7 @@ export function ContentPageEditor({ initialData, onCancel, onSave }: ContentPage
                 <p className="mt-2 text-[11px] text-muted-foreground">
                   {editorMode === 'visual'
                     ? 'Mode Visual (WYSIWYG): cocok untuk penyuntingan cepat tanpa menulis tag atau sintaks.'
-                    : `Mode Code (${contentFormat === 'auto' ? `Auto · ${detectedFormat.toUpperCase()}` : contentFormat.toUpperCase()}): dilengkapi sorotan warna sintaksis otomatis untuk HTML, Markdown, dan rumus LaTeX ($...$ / $$...$$). Klik Pratinjau atau Visual untuk melihat hasil jadi.`}
+                    : `Mode Code (${contentFormat === 'auto' ? `Auto · ${detectedFormat.toUpperCase()}` : contentFormat.toUpperCase()}): sorotan warna sintaksis otomatis untuk HTML, Markdown, LaTeX ($...$ / $$...$$), XML, SVG, YAML, JSON, CSS, dan JS. Klik Pratinjau untuk melihat hasil render (atau Visual khusus format markup).`}
                 </p>
               </div>
 

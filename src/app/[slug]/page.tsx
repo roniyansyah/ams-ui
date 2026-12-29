@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Spinner } from '@/components/ui/loaders';
 import { apiClient } from '@/lib/api';
-import { SafeHtmlRenderer } from '@/lib/safe-html';
+import { type ContentFormat, SafeHtmlRenderer } from '@/lib/safe-html';
 import { cn } from '@/lib/utils';
 
 type PublicPageData = {
@@ -17,6 +17,7 @@ type PublicPageData = {
   slug: string;
   excerpt?: string;
   content: string;
+  content_format?: ContentFormat;
   template: 'default' | 'centered' | 'full-width';
   meta_title?: string;
   meta_description?: string;
@@ -160,7 +161,7 @@ export default function DynamicContentPage() {
           </div>
 
           <article className="px-6 py-7 sm:px-8 sm:py-9">
-            <SafeHtmlRenderer html={page.content} />
+            <SafeHtmlRenderer html={page.content} format={page.content_format || 'auto'} />
           </article>
         </Card>
       </div>

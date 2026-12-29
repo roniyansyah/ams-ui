@@ -43,6 +43,7 @@ import type { ComponentDefinition, MediaAsset } from '@/types/sales';
 import type { ComponentContentConfig, ComponentContentType, ProgramComponentDraft, ProgramStepProps } from './wizard-types';
 import { parseGoogleDriveUrl, isPdfUrl } from '@/lib/media';
 import { MediaContentViewer } from '@/components/shared/MediaContentViewer';
+import { AssessmentDeliveryRulesPanel } from './AssessmentDeliveryRulesPanel';
 
 function getComponentIcon(code: string) {
   switch (code) {
@@ -1079,14 +1080,10 @@ export function ProgramComponentsStep({ state, setState, definitions, programId 
                               className="text-xs h-9"
                             />
                             {config.external_url && (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => window.open(config.external_url, '_blank')}
-                                className="h-9 shrink-0 gap-1 text-xs"
-                              >
-                                <ExternalLink className="size-3.5" /> Tes
+                              <Button asChild variant="outline" size="sm" className="h-9 shrink-0 gap-1 text-xs">
+                                <a href={config.external_url} target="_blank" rel="noopener noreferrer">
+                                  <ExternalLink className="size-3.5" /> Tes
+                                </a>
                               </Button>
                             )}
                           </div>
@@ -1236,6 +1233,18 @@ export function ProgramComponentsStep({ state, setState, definitions, programId 
                           </div>
                         </div>
                       </div>
+
+                      {/* Assessment Layer 3 Delivery Rules */}
+                      {(definition?.code?.toLowerCase().includes('assessment') ||
+                        definition?.code?.toLowerCase().includes('exam') ||
+                        definition?.code?.toLowerCase().includes('quiz')) && (
+                        <AssessmentDeliveryRulesPanel
+                          value={config.delivery_rules || {}}
+                          onChange={(next) =>
+                            handleContentConfigChange(component.instanceKey, { delivery_rules: next })
+                          }
+                        />
+                      )}
 
                       {/* Done closing button */}
                       <div className="flex justify-end pt-1">

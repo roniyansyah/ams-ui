@@ -76,6 +76,18 @@ export type ComponentContentStatus = 'DRAFT' | 'PUBLISHED';
 export interface MediaAsset {
   id: number;
   program_id?: number | null;
+  learning_topic_id?: number | null;
+  learning_topic?: {
+    id: number;
+    name: string;
+    code?: string;
+  } | null;
+  title?: string;
+  media_type?: 'video_embed' | 'pdf' | 'audio' | 'external_link' | 'document' | string;
+  source_url?: string | null;
+  estimated_seconds?: number;
+  is_downloadable?: boolean;
+  usage_count?: number;
   folder?: string;
   original_name: string;
   mime_type: string;
@@ -85,7 +97,7 @@ export interface MediaAsset {
   storage_disk?: string;
   storage_path?: string;
   url?: string;
-  download_url?: string;
+  download_url?: string | null;
   view_url?: string;
   cdn_url?: string | null;
   created_by?: number | null;

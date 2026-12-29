@@ -3,11 +3,33 @@
 import React, { useMemo, useRef } from 'react';
 import { cn } from '@/lib/utils';
 
-export type CodeHighlightLang = 'auto' | 'html' | 'markdown' | 'latex' | 'css' | 'js';
+export type CodeHighlightLang =
+  | 'auto'
+  | 'html'
+  | 'markdown'
+  | 'latex'
+  | 'xml'
+  | 'svg'
+  | 'yaml'
+  | 'json'
+  | 'css'
+  | 'js';
 
 export function detectCodeLanguage(raw: string): Exclude<CodeHighlightLang, 'auto'> {
   const s = String(raw || '').trim();
   if (!s) return 'html';
+  // Strong SVG / XML signals
+  if (/^\s*<svg\b/i.test(s) || /<\/svg>/i.test(s)) return 'svg';
+  if (/^\s*<\?xml\b/i.test(s)) return 'xml';
+  // Strong JSON signals
+  if ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']'))) {
+    try {
+      JSON.parse(s);
+      return 'json';
+    } catch {
+      if (/"[^"]+"\s*:/.test(s)) return 'json';
+    }
+  }
   // Strong LaTeX signals
   if (/\$\$[\s\S]+?\$\$|\\(frac|sqrt|sum|int|prod|lim|begin|end|section|subsection|textbf|textit|alpha|beta|gamma|sigma|theta|pi|bar|hat)\b/.test(s)) {
     // Mixed Markdown + LaTeX: if markdown headings/bold are dominant, prefer markdown highlighting (which also highlights math!)
@@ -23,6 +45,10 @@ export function detectCodeLanguage(raw: string): Exclude<CodeHighlightLang, 'aut
   // Markdown signals
   if (/^(#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```|---)/m.test(s) || /\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\)|\$[^$\n]+\$/.test(s)) {
     return 'markdown';
+  }
+  // YAML signals
+  if (/^[a-zA-Z_][a-zA-Z0-9_-]*\s*:\s+/m.test(s) && !/[{};]/.test(s)) {
+    return 'yaml';
   }
   return 'html';
 }
@@ -127,9 +153,49 @@ function tokenizeJs(src: string): TokenPart[] {
   return parts;
 }
 
+function tokenizeYaml(src: string): TokenPart[] {
+  const parts: TokenPart[] = [];
+  const regex = /(#[^\n]*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(^[ \t]*- )|([a-zA-Z_][a-zA-Z0-9_.-]*(?=\s*:))|(\b(?:true|false|null|yes|no)\b)|(\b\d+(?:\.\d+)?\b)|(:)/gm;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(src)) !== null) {
+    if (m.index > last) parts.push({ text: src.slice(last, m.index) });
+    if (m[1]) parts.push({ text: m[1], cls: 'text-slate-500 italic' });
+    else if (m[2]) parts.push({ text: m[2], cls: 'text-emerald-300' });
+    else if (m[3]) parts.push({ text: m[3], cls: 'text-pink-400 font-bold' });
+    else if (m[4]) parts.push({ text: m[4], cls: 'text-sky-300 font-semibold' });
+    else if (m[5]) parts.push({ text: m[5], cls: 'text-fuchsia-300 font-semibold' });
+    else if (m[6]) parts.push({ text: m[6], cls: 'text-amber-300' });
+    else if (m[7]) parts.push({ text: m[7], cls: 'text-slate-400' });
+    last = regex.lastIndex;
+  }
+  if (last < src.length) parts.push({ text: src.slice(last) });
+  return parts;
+}
+
+function tokenizeJson(src: string): TokenPart[] {
+  const parts: TokenPart[] = [];
+  const regex = /("(?:\\.|[^"\\])*"(?=\s*:))|("(?:\\.|[^"\\])*")|(\b(?:true|false|null)\b)|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|([{}[\],:])/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(src)) !== null) {
+    if (m.index > last) parts.push({ text: src.slice(last, m.index) });
+    if (m[1]) parts.push({ text: m[1], cls: 'text-sky-300 font-semibold' });
+    else if (m[2]) parts.push({ text: m[2], cls: 'text-emerald-300' });
+    else if (m[3]) parts.push({ text: m[3], cls: 'text-fuchsia-300 font-semibold' });
+    else if (m[4]) parts.push({ text: m[4], cls: 'text-amber-300' });
+    else if (m[5]) parts.push({ text: m[5], cls: 'text-slate-400' });
+    last = regex.lastIndex;
+  }
+  if (last < src.length) parts.push({ text: src.slice(last) });
+  return parts;
+}
+
 function highlightCode(src: string, lang: Exclude<CodeHighlightLang, 'auto'>): TokenPart[] {
   if (lang === 'markdown') return tokenizeMarkdown(src);
   if (lang === 'latex') return tokenizeLatexOrMath(src);
+  if (lang === 'yaml') return tokenizeYaml(src);
+  if (lang === 'json') return tokenizeJson(src);
   if (lang === 'css') return tokenizeCss(src);
   if (lang === 'js') return tokenizeJs(src);
   return tokenizeHtml(src);

@@ -20,7 +20,9 @@ export type AdminViewKey =
   | 'colorpalette'
   | 'consolidation'
   | 'schedule-available-time'
-  | 'materials-learning-topics';
+  | 'materials-learning-topics'
+  | 'assessment-contexts'
+  | 'assessment-questions';
 
 export interface AdminTab {
   id: string;

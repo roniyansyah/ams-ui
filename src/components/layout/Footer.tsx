@@ -14,6 +14,7 @@ import {
   Youtube,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { CustomCodeSection } from '@/components/landing/CustomCodeSection';
 import { apiClient } from '@/lib/api';
 import { sanitizeSafeUrl } from '@/lib/safe-html';
 import { cn } from '@/lib/utils';
@@ -35,6 +36,9 @@ type PublicBranding = {
 
 type PublicFooter = {
   show_cta_banner: boolean;
+  show_contact?: boolean;
+  show_social?: boolean;
+  show_bottom_bar?: boolean;
   cta_title: string;
   cta_description: string;
   cta_primary: PublicLink | null;
@@ -44,6 +48,13 @@ type PublicFooter = {
   email: string;
   address: string;
   copyright_text: string;
+  custom_code?: {
+    enabled: boolean;
+    html?: string;
+    css?: string;
+    js?: string;
+    min_height?: number;
+  };
   social_links: {
     facebook?: string;
     instagram?: string;
@@ -66,6 +77,9 @@ const FALLBACK_BRANDING: PublicBranding = {
 
 const FALLBACK_FOOTER: PublicFooter = {
   show_cta_banner: true,
+  show_contact: true,
+  show_social: true,
+  show_bottom_bar: true,
   cta_title: 'Mulai Perjalanan Belajar Anda',
   cta_description:
     'Daftar sebagai student atau member untuk mengakses kelas terstruktur, atau telusuri katalog program kami sesuai kebutuhan belajar Anda.',
@@ -77,6 +91,13 @@ const FALLBACK_FOOTER: PublicFooter = {
   email: 'support@arkanin.com',
   address: 'Jakarta & Cabang Mitra Seluruh Indonesia',
   copyright_text: 'Arkanin. Hak cipta dilindungi.',
+  custom_code: {
+    enabled: false,
+    html: '',
+    css: '',
+    js: '',
+    min_height: 120,
+  },
   social_links: {
     facebook: 'https://facebook.com',
     instagram: 'https://instagram.com',
@@ -233,7 +254,7 @@ export function Footer() {
             {footer.description && (
               <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">{footer.description}</p>
             )}
-            {socialItems.length > 0 && (
+            {footer.show_social !== false && socialItems.length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
                 {socialItems.map((item) => {
                   const Icon = item.icon;
@@ -270,49 +291,51 @@ export function Footer() {
           ))}
 
           {/* Contact Column */}
-          <div className="space-y-5">
-            <h4 className="text-lg font-semibold text-foreground">Hubungi Kami</h4>
-            <ul className="space-y-4 text-sm text-muted-foreground">
-              {footer.phone && (
-                <li className="flex items-start gap-3">
-                  <div className="rounded-lg bg-primary/10 p-2 text-primary">
-                    <Phone className="h-4 w-4" />
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-foreground/60">Telepon</span>
-                    <span className="mt-0.5 font-medium">{footer.phone}</span>
-                  </div>
-                </li>
-              )}
-              {footer.email && (
-                <li className="flex items-start gap-3">
-                  <div className="rounded-lg bg-primary/10 p-2 text-primary">
-                    <Mail className="h-4 w-4" />
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-foreground/60">Email</span>
-                    <a
-                      href={`mailto:${footer.email}`}
-                      className="mt-0.5 font-medium transition-colors hover:text-primary"
-                    >
-                      {footer.email}
-                    </a>
-                  </div>
-                </li>
-              )}
-              {footer.address && (
-                <li className="flex items-start gap-3">
-                  <div className="rounded-lg bg-primary/10 p-2 text-primary">
-                    <MapPin className="h-4 w-4" />
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-foreground/60">Lokasi</span>
-                    <span className="mt-0.5 font-medium">{footer.address}</span>
-                  </div>
-                </li>
-              )}
-            </ul>
-          </div>
+          {footer.show_contact !== false && (
+            <div className="space-y-5">
+              <h4 className="text-lg font-semibold text-foreground">Hubungi Kami</h4>
+              <ul className="space-y-4 text-sm text-muted-foreground">
+                {footer.phone && (
+                  <li className="flex items-start gap-3">
+                    <div className="rounded-lg bg-primary/10 p-2 text-primary">
+                      <Phone className="h-4 w-4" />
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-foreground/60">Telepon</span>
+                      <span className="mt-0.5 font-medium">{footer.phone}</span>
+                    </div>
+                  </li>
+                )}
+                {footer.email && (
+                  <li className="flex items-start gap-3">
+                    <div className="rounded-lg bg-primary/10 p-2 text-primary">
+                      <Mail className="h-4 w-4" />
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-foreground/60">Email</span>
+                      <a
+                        href={`mailto:${footer.email}`}
+                        className="mt-0.5 font-medium transition-colors hover:text-primary"
+                      >
+                        {footer.email}
+                      </a>
+                    </div>
+                  </li>
+                )}
+                {footer.address && (
+                  <li className="flex items-start gap-3">
+                    <div className="rounded-lg bg-primary/10 p-2 text-primary">
+                      <MapPin className="h-4 w-4" />
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-foreground/60">Lokasi</span>
+                      <span className="mt-0.5 font-medium">{footer.address}</span>
+                    </div>
+                  </li>
+                )}
+              </ul>
+            </div>
+          )}
         </div>
 
         {/* Extra Columns (if admin creates 3–4 columns) */}
@@ -333,17 +356,33 @@ export function Footer() {
           </div>
         )}
 
-        {/* Bottom Bar */}
-        <div className="flex flex-col items-center justify-between gap-4 border-t border-border/50 pt-8 md:flex-row">
-          <p className="text-xs font-medium text-muted-foreground">
-            © {new Date().getFullYear()} {footer.copyright_text}
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs font-medium text-muted-foreground">
-            {(footer.bottom_links || []).map((lnk, idx) => (
-              <SmartFooterLink key={idx} link={lnk} className="transition-colors hover:text-primary" />
-            ))}
+        {/* Optional Custom Code Slot (Isolated Sandboxed Iframe) */}
+        {footer.custom_code?.enabled && (footer.custom_code.html || footer.custom_code.css || footer.custom_code.js) && (
+          <div className="mb-8 border-t border-border/50 pt-6">
+            <CustomCodeSection
+              id="footer-custom-slot"
+              html={footer.custom_code.html}
+              css={footer.custom_code.css}
+              js={footer.custom_code.js}
+              heightMode="auto"
+              minHeight={Math.min(1200, Math.max(80, Number(footer.custom_code.min_height || 120)))}
+            />
           </div>
-        </div>
+        )}
+
+        {/* Bottom Bar */}
+        {footer.show_bottom_bar !== false && (
+          <div className="flex flex-col items-center justify-between gap-4 border-t border-border/50 pt-8 md:flex-row">
+            <p className="text-xs font-medium text-muted-foreground">
+              © {new Date().getFullYear()} {footer.copyright_text}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs font-medium text-muted-foreground">
+              {(footer.bottom_links || []).map((lnk, idx) => (
+                <SmartFooterLink key={idx} link={lnk} className="transition-colors hover:text-primary" />
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </footer>
   );

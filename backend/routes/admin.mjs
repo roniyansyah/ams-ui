@@ -22,6 +22,16 @@ import {
   releaseBookingEscrow,
 } from '../services/bookingService.mjs';
 import { ALL_PERMISSIONS, ensureWalletsForUser, hydrateProgram, nextId, recordAchievementLog } from '../db.mjs';
+import {
+  expandRecurringDates,
+  getIndonesianDayName,
+  normalizeSlotStatus,
+  SLOT_STATUS_LIST,
+} from '../services/scheduleRecurrence.mjs';
+import {
+  extractBlueprintItems,
+  runItemAnalysisEngine,
+} from '../services/irtEngine.mjs';
 
 export function createAdminRouter(db, auth, upload) {
   const router = express.Router();
@@ -1675,14 +1685,46 @@ export function createAdminRouter(db, auth, upload) {
     return ok(res, null, 'Media dihapus');
   });
 
+  const hydrateMediaAsset = (m) => {
+    const prog = m.program_id ? db.programs.find((p) => Number(p.id) === Number(m.program_id)) : null;
+    const topic = m.learning_topic_id ? db.learningTopics.find((t) => Number(t.id) === Number(m.learning_topic_id)) : null;
+    return {
+      ...m,
+      title: m.title || m.original_name,
+      media_type: m.media_type || (String(m.mime_type || '').startsWith('video') ? 'video_embed' : String(m.mime_type || '').startsWith('audio') ? 'audio' : String(m.extension || '').toLowerCase() === 'pdf' ? 'pdf' : 'document'),
+      source_url: m.source_url || m.view_url || m.url || '',
+      estimated_seconds: Number(m.estimated_seconds ?? 0),
+      is_downloadable: m.is_downloadable !== false,
+      usage_count: Number(m.usage_count ?? 0),
+      learning_topic: topic ? { id: topic.id, name: topic.name } : null,
+      program: prog ? { id: prog.id, name: prog.name } : null,
+    };
+  };
+
   router.get('/admin/media-library', auth.requireAuth, auth.requireAdmin, (req, res) => {
     const search = String(req.query.search || '').trim().toLowerCase();
-    let list = db.mediaAssets.filter((m) => !m.deleted_at);
-    if (req.query.program_id) list = list.filter((m) => m.program_id === Number(req.query.program_id));
-    if (search) list = list.filter((m) => m.original_name.toLowerCase().includes(search));
+    const typeFilter = String(req.query.type || '').trim().toLowerCase();
+    const folderFilter = String(req.query.folder || '').trim().toLowerCase();
+    const topicFilter = req.query.learning_topic_id ? Number(req.query.learning_topic_id) : null;
+    let list = db.mediaAssets.filter((m) => !m.deleted_at).map(hydrateMediaAsset);
+    if (req.query.program_id === 'none') list = list.filter((m) => !m.program_id);
+    else if (req.query.program_id) list = list.filter((m) => Number(m.program_id) === Number(req.query.program_id));
+    if (typeFilter && typeFilter !== 'all') list = list.filter((m) => String(m.media_type).includes(typeFilter) || String(m.mime_type || '').includes(typeFilter));
+    if (folderFilter && folderFilter !== 'all') list = list.filter((m) => String(m.folder || '').toLowerCase() === folderFilter);
+    if (topicFilter) list = list.filter((m) => Number(m.learning_topic_id) === topicFilter);
+    if (search) {
+      list = list.filter((m) =>
+        `${m.title} ${m.original_name} ${m.folder || ''} ${m.program?.name || ''} ${m.learning_topic?.name || ''}`.toLowerCase().includes(search)
+      );
+    }
     const totalBytes = list.reduce((s, m) => s + (m.size_bytes || 0), 0);
+    const totalSeconds = list.reduce((s, m) => s + (m.estimated_seconds || 0), 0);
     return ok(res, list, 'Media library retrieved', 200, {
-      meta: { total_storage_bytes: totalBytes, total_storage_mb: Number((totalBytes / 1048576).toFixed(2)) },
+      meta: {
+        total_storage_bytes: totalBytes,
+        total_storage_mb: Number((totalBytes / 1048576).toFixed(2)),
+        total_estimated_seconds: totalSeconds,
+      },
     });
   });
   router.post('/admin/media-library/upload', auth.requireAuth, auth.requireAdmin, upload.single('file'), (req, res) => {
@@ -1690,16 +1732,25 @@ export function createAdminRouter(db, auth, upload) {
     const id = nextId(db.mediaAssets);
     const ext = req.file.originalname.split('.').pop() || 'bin';
     db.uploadedFiles[`media-${id}`] = { buffer: req.file.buffer, mime_type: req.file.mimetype, original_name: req.file.originalname };
+    const inferredType = req.body?.media_type || (req.file.mimetype.startsWith('video') ? 'video_embed' : req.file.mimetype.startsWith('audio') ? 'audio' : ext.toLowerCase() === 'pdf' ? 'pdf' : 'document');
+    const isDownloadable = req.body?.is_downloadable === undefined ? true : String(req.body.is_downloadable) !== 'false';
     const asset = {
       id,
       program_id: req.body?.program_id ? Number(req.body.program_id) : null,
+      learning_topic_id: req.body?.learning_topic_id ? Number(req.body.learning_topic_id) : null,
+      title: String(req.body?.title || req.file.originalname).trim(),
+      media_type: inferredType,
+      source_url: `/api/v1/workspace/media-assets/${id}/download`,
+      estimated_seconds: Math.max(0, Number(req.body?.estimated_seconds ?? 0)),
+      is_downloadable: isDownloadable,
+      usage_count: 0,
       folder: req.body?.folder || 'general',
       original_name: req.file.originalname,
       mime_type: req.file.mimetype,
       extension: ext,
       size_bytes: req.file.size,
       url: `/api/v1/workspace/media-assets/${id}/download`,
-      download_url: `/api/v1/workspace/media-assets/${id}/download`,
+      download_url: isDownloadable ? `/api/v1/workspace/media-assets/${id}/download` : null,
       view_url: `/api/v1/workspace/media-assets/${id}/download`,
       uploader_name: req.user.name,
       created_at: new Date().toISOString(),
@@ -1707,12 +1758,265 @@ export function createAdminRouter(db, auth, upload) {
       deleted_at: null,
     };
     db.mediaAssets.unshift(asset);
-    return ok(res, asset, 'Media library upload berhasil', 201);
+    return ok(res, hydrateMediaAsset(asset), 'Media library upload berhasil', 201);
+  });
+  router.post('/admin/media-library/link', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const title = String(req.body?.title || '').trim();
+    const sourceUrl = String(req.body?.source_url || '').trim();
+    if (!title || !sourceUrl) return fail(res, 'Judul dan URL sumber wajib diisi.', 422);
+    const id = nextId(db.mediaAssets);
+    const mediaType = String(req.body?.media_type || 'external_link');
+    const isDownloadable = Boolean(req.body?.is_downloadable);
+    const asset = {
+      id,
+      program_id: req.body?.program_id ? Number(req.body.program_id) : null,
+      learning_topic_id: req.body?.learning_topic_id ? Number(req.body.learning_topic_id) : null,
+      title,
+      media_type: mediaType,
+      source_url: sourceUrl,
+      estimated_seconds: Math.max(0, Number(req.body?.estimated_seconds ?? 0)),
+      is_downloadable: isDownloadable,
+      usage_count: 0,
+      folder: String(req.body?.folder || 'links'),
+      original_name: title,
+      mime_type: mediaType === 'video_embed' ? 'video/embed' : mediaType === 'audio' ? 'audio/external' : 'text/url',
+      extension: 'url',
+      size_bytes: 0,
+      storage_disk: 'external',
+      url: sourceUrl,
+      download_url: isDownloadable ? sourceUrl : null,
+      view_url: sourceUrl,
+      uploader_name: req.user.name,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deleted_at: null,
+    };
+    db.mediaAssets.unshift(asset);
+    return ok(res, hydrateMediaAsset(asset), 'Tautan media berhasil ditambahkan', 201);
+  });
+  router.put('/admin/media-library/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const asset = db.mediaAssets.find((m) => m.id === Number(req.params.id) && !m.deleted_at);
+    if (!asset) return fail(res, 'Media tidak ditemukan', 404);
+    if (req.body?.title !== undefined) asset.title = String(req.body.title).trim() || asset.title;
+    if (req.body?.media_type !== undefined) asset.media_type = String(req.body.media_type);
+    if (req.body?.source_url !== undefined) {
+      asset.source_url = String(req.body.source_url).trim();
+      asset.view_url = asset.source_url;
+    }
+    if (req.body?.learning_topic_id !== undefined) asset.learning_topic_id = req.body.learning_topic_id ? Number(req.body.learning_topic_id) : null;
+    if (req.body?.program_id !== undefined) asset.program_id = req.body.program_id ? Number(req.body.program_id) : null;
+    if (req.body?.folder !== undefined) asset.folder = String(req.body.folder).trim() || 'general';
+    if (req.body?.estimated_seconds !== undefined) asset.estimated_seconds = Math.max(0, Number(req.body.estimated_seconds));
+    if (req.body?.is_downloadable !== undefined) {
+      asset.is_downloadable = Boolean(req.body.is_downloadable);
+      asset.download_url = asset.is_downloadable ? (asset.source_url || asset.url) : null;
+    }
+    asset.updated_at = new Date().toISOString();
+    return ok(res, hydrateMediaAsset(asset), 'Metadata media berhasil diperbarui');
   });
   router.delete('/admin/media-library/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
     const asset = db.mediaAssets.find((m) => m.id === Number(req.params.id));
     if (asset) asset.deleted_at = new Date().toISOString();
     return ok(res, null, 'Asset dihapus');
+  });
+
+  // ---- Component Tools: Forum (Post-Enrollment WA Group Link Queue) ----
+  const hydrateForumItem = (item) => {
+    const student = db.users.find((u) => Number(u.id) === Number(item.student_id));
+    const program = db.programs.find((p) => Number(p.id) === Number(item.program_id));
+    return {
+      ...item,
+      student: student ? { id: student.id, name: student.name, email: student.email, phone: student.phone || null } : null,
+      program: program ? { id: program.id, name: program.name, slug: program.slug } : null,
+    };
+  };
+  router.get('/admin/component-forums', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const statusFilter = String(req.query.status || 'all');
+    const programFilter = req.query.program_id && req.query.program_id !== 'all' ? Number(req.query.program_id) : null;
+    let list = (db.forumItems || []).map(hydrateForumItem);
+    if (statusFilter !== 'all') list = list.filter((f) => f.status === statusFilter);
+    if (programFilter) list = list.filter((f) => Number(f.program_id) === programFilter);
+    if (search) {
+      list = list.filter((f) =>
+        `${f.title} ${f.whatsapp_group_link || ''} ${f.student?.name || ''} ${f.program?.name || ''}`.toLowerCase().includes(search)
+      );
+    }
+    const summary = {
+      total: (db.forumItems || []).length,
+      pending_link: (db.forumItems || []).filter((f) => f.status === 'pending_link' || !f.whatsapp_group_link).length,
+      active: (db.forumItems || []).filter((f) => f.status === 'active' && f.whatsapp_group_link).length,
+    };
+    return ok(res, list, 'Forum queue retrieved', 200, { meta: { summary } });
+  });
+  router.post('/admin/component-forums', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const link = String(req.body?.whatsapp_group_link || '').trim();
+    const item = {
+      id: nextId(db.forumItems),
+      enrollment_id: req.body?.enrollment_id ? Number(req.body.enrollment_id) : null,
+      program_id: Number(req.body?.program_id || 1),
+      student_id: Number(req.body?.student_id || 8),
+      title: String(req.body?.title || 'Grup WhatsApp Kelas').trim(),
+      whatsapp_group_link: link,
+      status: link ? 'active' : 'pending_link',
+      notified_at: link ? new Date().toISOString() : null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    db.forumItems.unshift(item);
+    return ok(res, hydrateForumItem(item), 'Forum berhasil ditambahkan', 201);
+  });
+  router.put('/admin/component-forums/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const item = (db.forumItems || []).find((f) => f.id === Number(req.params.id));
+    if (!item) return fail(res, 'Item forum tidak ditemukan', 404);
+    if (req.body?.title !== undefined) item.title = String(req.body.title).trim() || item.title;
+    if (req.body?.whatsapp_group_link !== undefined) {
+      const nextLink = String(req.body.whatsapp_group_link || '').trim();
+      const becameActive = nextLink && !item.whatsapp_group_link;
+      item.whatsapp_group_link = nextLink;
+      item.status = nextLink ? 'active' : 'pending_link';
+      if (becameActive || (nextLink && req.body?.notify_student)) {
+        item.notified_at = new Date().toISOString();
+      }
+    }
+    item.updated_at = new Date().toISOString();
+    return ok(res, hydrateForumItem(item), 'Tautan grup WhatsApp disimpan & notifikasi dikirim ke siswa');
+  });
+  router.delete('/admin/component-forums/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const idx = (db.forumItems || []).findIndex((f) => f.id === Number(req.params.id));
+    if (idx >= 0) db.forumItems.splice(idx, 1);
+    return ok(res, null, 'Item forum dihapus');
+  });
+
+  // ---- Component Tools: Participant (Single/Double, Leader/Member, Invite Code, Cohort/Lifetime) ----
+  const hydrateParticipant = (p) => {
+    const student = db.users.find((u) => Number(u.id) === Number(p.student_id));
+    const program = db.programs.find((pr) => Number(pr.id) === Number(p.program_id));
+    const partner = p.paired_with_participant_id
+      ? (db.programParticipants || []).find((x) => x.id === Number(p.paired_with_participant_id))
+      : null;
+    const partnerUser = partner ? db.users.find((u) => Number(u.id) === Number(partner.student_id)) : null;
+    return {
+      ...p,
+      student: student ? { id: student.id, name: student.name, email: student.email, phone: student.phone || null } : null,
+      program: program ? { id: program.id, name: program.name, slug: program.slug } : null,
+      partner: partnerUser ? { participant_id: partner.id, name: partnerUser.name, group_role: partner.group_role } : null,
+    };
+  };
+  const computeExpiresAt = (lifetimeType) => {
+    if (lifetimeType === '30d') return new Date(Date.now() + 30 * 86400000).toISOString();
+    if (lifetimeType === '90d') return new Date(Date.now() + 90 * 86400000).toISOString();
+    return null;
+  };
+  router.get('/admin/component-participants', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const typeFilter = String(req.query.enrollment_type || 'all');
+    const roleFilter = String(req.query.group_role || 'all');
+    const programFilter = req.query.program_id && req.query.program_id !== 'all' ? Number(req.query.program_id) : null;
+    let list = (db.programParticipants || []).map(hydrateParticipant);
+    if (typeFilter !== 'all') list = list.filter((p) => p.enrollment_type === typeFilter);
+    if (roleFilter !== 'all') list = list.filter((p) => p.group_role === roleFilter);
+    if (programFilter) list = list.filter((p) => Number(p.program_id) === programFilter);
+    if (search) {
+      list = list.filter((p) =>
+        `${p.batch_name || ''} ${p.invitation_code || ''} ${p.student?.name || ''} ${p.program?.name || ''} ${p.notes || ''}`.toLowerCase().includes(search)
+      );
+    }
+    const all = db.programParticipants || [];
+    const summary = {
+      total: all.length,
+      single_count: all.filter((p) => p.enrollment_type === 'single').length,
+      double_count: all.filter((p) => p.enrollment_type === 'double').length,
+      leaders_count: all.filter((p) => p.group_role === 'leader').length,
+      members_locked: all.filter((p) => p.group_role === 'member' && !p.materials_unlocked).length,
+    };
+    return ok(res, list, 'Participants retrieved', 200, { meta: { summary } });
+  });
+  router.post('/admin/component-participants', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const type = req.body?.enrollment_type === 'double' ? 'double' : 'single';
+    const role = type === 'single' ? 'leader' : (req.body?.group_role === 'member' ? 'member' : 'leader');
+    const lifetime = ['30d', '90d', 'lifetime'].includes(req.body?.access_lifetime_type) ? req.body.access_lifetime_type : '90d';
+    const generatedCode = type === 'double' && role === 'leader'
+      ? (String(req.body?.invitation_code || '').trim() || `ARK-DBL-${crypto.randomInt(1000, 9999)}`)
+      : (String(req.body?.invitation_code || '').trim() || null);
+    const record = {
+      id: nextId(db.programParticipants),
+      enrollment_id: req.body?.enrollment_id ? Number(req.body.enrollment_id) : null,
+      transaction_id: req.body?.transaction_id ? Number(req.body.transaction_id) : null,
+      program_id: Number(req.body?.program_id || 1),
+      batch_name: String(req.body?.batch_name || 'Batch 1').trim(),
+      max_enrolled_limit: Math.max(1, Number(req.body?.max_enrolled_limit || 30)),
+      student_id: Number(req.body?.student_id || 8),
+      enrollment_type: type,
+      group_role: role,
+      paired_with_participant_id: req.body?.paired_with_participant_id ? Number(req.body.paired_with_participant_id) : null,
+      invitation_code: generatedCode,
+      invite_redeemed_at: role === 'leader' && generatedCode ? new Date().toISOString() : null,
+      match_method: req.body?.match_method || (type === 'double' ? 'whatsapp_manual' : 'auto'),
+      access_lifetime_type: lifetime,
+      access_expires_at: computeExpiresAt(lifetime),
+      materials_unlocked: type === 'single' || role === 'leader' || Boolean(req.body?.materials_unlocked),
+      notes: String(req.body?.notes || '').trim(),
+      created_at: new Date().toISOString(),
+    };
+    db.programParticipants.unshift(record);
+    return ok(res, hydrateParticipant(record), 'Participant berhasil disimpan', 201);
+  });
+  router.put('/admin/component-participants/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const p = (db.programParticipants || []).find((x) => x.id === Number(req.params.id));
+    if (!p) return fail(res, 'Participant tidak ditemukan', 404);
+    if (req.body?.batch_name !== undefined) p.batch_name = String(req.body.batch_name).trim();
+    if (req.body?.max_enrolled_limit !== undefined) p.max_enrolled_limit = Math.max(1, Number(req.body.max_enrolled_limit));
+    if (req.body?.enrollment_type !== undefined) p.enrollment_type = req.body.enrollment_type === 'double' ? 'double' : 'single';
+    if (req.body?.group_role !== undefined) p.group_role = req.body.group_role === 'member' ? 'member' : 'leader';
+    if (req.body?.paired_with_participant_id !== undefined) {
+      p.paired_with_participant_id = req.body.paired_with_participant_id ? Number(req.body.paired_with_participant_id) : null;
+      if (p.paired_with_participant_id) {
+        const partner = (db.programParticipants || []).find((x) => x.id === p.paired_with_participant_id);
+        if (partner) partner.paired_with_participant_id = p.id;
+      }
+    }
+    if (req.body?.invitation_code !== undefined) p.invitation_code = String(req.body.invitation_code).trim() || null;
+    if (req.body?.access_lifetime_type !== undefined) {
+      p.access_lifetime_type = req.body.access_lifetime_type;
+      p.access_expires_at = computeExpiresAt(req.body.access_lifetime_type);
+    }
+    if (req.body?.materials_unlocked !== undefined) p.materials_unlocked = Boolean(req.body.materials_unlocked);
+    if (req.body?.match_method !== undefined) p.match_method = String(req.body.match_method);
+    if (req.body?.notes !== undefined) p.notes = String(req.body.notes).trim();
+    return ok(res, hydrateParticipant(p), 'Data participant diperbarui');
+  });
+  router.post('/admin/component-participants/:id/regenerate-code', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const p = (db.programParticipants || []).find((x) => x.id === Number(req.params.id));
+    if (!p) return fail(res, 'Participant tidak ditemukan', 404);
+    p.invitation_code = `ARK-DBL-${crypto.randomInt(1000, 9999)}`;
+    return ok(res, hydrateParticipant(p), 'Kode invitasi baru berhasil dibuat');
+  });
+  router.delete('/admin/component-participants/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const idx = (db.programParticipants || []).findIndex((x) => x.id === Number(req.params.id));
+    if (idx >= 0) db.programParticipants.splice(idx, 1);
+    return ok(res, null, 'Participant dihapus');
+  });
+
+  // ---- Component Tools: Schedule Fallback Mentor Transfer & Optional Documentation Photo ----
+  router.post('/learning/class-sessions/:id/transfer-mentor', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const s = db.scheduleComponents.find((x) => x.id === Number(req.params.id));
+    if (!s) return fail(res, 'Sesi kelas tidak ditemukan', 404);
+    const nextMentorId = Number(req.body?.mentor_id);
+    if (!nextMentorId) return fail(res, 'Pilih mentor pengganti.', 422);
+    s.transferred_from_mentor_id = s.mentor_id;
+    s.mentor_id = nextMentorId;
+    s.transfer_reason = String(req.body?.reason || 'Mentor utama berhalangan/sakit').trim();
+    return ok(res, s, 'Sesi berhasil dialihkan ke mentor pengganti');
+  });
+  router.post('/learning/class-sessions/:id/documentation-photo', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const s = db.scheduleComponents.find((x) => x.id === Number(req.params.id));
+    if (!s) return fail(res, 'Sesi kelas tidak ditemukan', 404);
+    const url = String(req.body?.photo_url || '').trim();
+    if (!url) return fail(res, 'URL foto dokumentasi wajib diisi.', 422);
+    s.documentation_photo_url = url;
+    s.documentation_uploaded_at = new Date().toISOString();
+    return ok(res, s, 'Foto dokumentasi sesi tersimpan');
   });
 
   // ---- Finance ----
@@ -2261,23 +2565,122 @@ export function createAdminRouter(db, auth, upload) {
     return ok(res, c, 'Sertifikat dipulihkan');
   });
 
-  // ---- Physical Rooms ----
-  router.get('/admin/physical-rooms', auth.requireAuth, auth.requireAdmin, (_req, res) => ok(res, db.physicalRooms, 'Physical rooms retrieved'));
+  // ---- Physical Rooms (Branch Classrooms — Type follows Branch Type: Core/Chapter/Partnership) ----
+  const hydratePhysicalRoom = (room) => {
+    const branch = room.branch_id
+      ? db.branches.find((b) => Number(b.id) === Number(room.branch_id)) || null
+      : null;
+    const roomType = branch ? normalizeBranchType(branch.type) : 'Chapter';
+    const roomName = room.room_name || room.name || 'Ruangan';
+    return {
+      ...room,
+      room_name: roomName,
+      name: roomName,
+      type: roomType,
+      capacity: Math.max(1, Number(room.capacity || 20)),
+      branch_id: branch ? branch.id : null,
+      branch: branch
+        ? { id: branch.id, name: branch.name, code: branch.code, type: roomType }
+        : null,
+      is_active: room.is_active !== false,
+    };
+  };
+
+  router.get('/admin/physical-rooms', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    if (!Array.isArray(db.physicalRooms)) db.physicalRooms = [];
+    const allHydrated = db.physicalRooms.map(hydratePhysicalRoom);
+    const stats = {
+      total_rooms: allHydrated.length,
+      total_capacity: allHydrated.reduce((sum, r) => sum + (Number(r.capacity) || 0), 0),
+      by_type: {
+        Core: allHydrated.filter((r) => r.type === 'Core').length,
+        Chapter: allHydrated.filter((r) => r.type === 'Chapter').length,
+        Partnership: allHydrated.filter((r) => r.type === 'Partnership').length,
+      },
+    };
+
+    let list = [...allHydrated];
+    if (req.query.branch_id && req.query.branch_id !== 'all') {
+      list = list.filter((r) => Number(r.branch_id) === Number(req.query.branch_id));
+    }
+    if (req.query.type && req.query.type !== 'all') {
+      const targetType = normalizeBranchType(req.query.type);
+      list = list.filter((r) => r.type === targetType);
+    }
+    if (req.query.search) {
+      const s = String(req.query.search).trim().toLowerCase();
+      list = list.filter((r) =>
+        `${r.room_name || ''} ${r.branch?.name || ''} ${r.type || ''}`.toLowerCase().includes(s)
+      );
+    }
+    list.sort((a, b) => String(a.room_name).localeCompare(String(b.room_name), 'id'));
+
+    const wantsAll = String(req.query.all || '') === '1' || String(req.query.per_page || '').toLowerCase() === 'all';
+    if (wantsAll) {
+      return ok(res, list, 'Physical rooms retrieved', 200, {
+        stats,
+        meta: { current_page: 1, last_page: 1, per_page: list.length || 1, total: list.length },
+      });
+    }
+    const { items, meta } = paginate(list, req.query.page || 1, req.query.per_page || req.query.limit || 12);
+    return ok(res, items, 'Physical rooms retrieved', 200, { stats, meta });
+  });
+
   router.post('/admin/physical-rooms', auth.requireAuth, auth.requireAdmin, (req, res) => {
-    const r = { id: nextId(db.physicalRooms), is_active: true, created_at: new Date().toISOString(), ...req.body };
-    db.physicalRooms.push(r);
-    return ok(res, r, 'Ruang kelas dibuat', 201);
+    if (!Array.isArray(db.physicalRooms)) db.physicalRooms = [];
+    const roomName = String(req.body?.room_name || req.body?.name || '').trim().slice(0, 120);
+    if (!roomName) return fail(res, 'Nama ruangan wajib diisi.', 422);
+    const branchId = req.body?.branch_id ? Number(req.body.branch_id) : null;
+    const branch = branchId ? db.branches.find((b) => Number(b.id) === branchId) : null;
+    if (!branch) return fail(res, 'Pilih Branch terlebih dahulu.', 422);
+    const capacity = Math.max(1, Math.min(2000, Number(req.body?.capacity || 20)));
+    const now = new Date().toISOString();
+    const r = {
+      id: nextId(db.physicalRooms),
+      branch_id: branch.id,
+      name: roomName,
+      room_name: roomName,
+      code: req.body?.code ? String(req.body.code).trim().slice(0, 32) : `${branch.code || 'RM'}-${db.physicalRooms.length + 1}`,
+      capacity,
+      is_active: req.body?.is_active !== false,
+      created_at: now,
+      updated_at: now,
+    };
+    db.physicalRooms.unshift(r);
+    return ok(res, hydratePhysicalRoom(r), 'Ruangan berhasil ditambahkan', 201);
   });
+
   router.put('/admin/physical-rooms/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
-    const r = db.physicalRooms.find((x) => x.id === Number(req.params.id));
-    if (!r) return fail(res, 'Ruang tidak ditemukan', 404);
-    safePatch(r, req.body, { id: r.id });
-    return ok(res, r, 'Ruang kelas diperbarui');
+    const r = db.physicalRooms.find((x) => Number(x.id) === Number(req.params.id));
+    if (!r) return fail(res, 'Ruangan tidak ditemukan.', 404);
+    if (req.body?.room_name !== undefined || req.body?.name !== undefined) {
+      const roomName = String(req.body.room_name ?? req.body.name ?? '').trim().slice(0, 120);
+      if (!roomName) return fail(res, 'Nama ruangan wajib diisi.', 422);
+      r.name = roomName;
+      r.room_name = roomName;
+    }
+    if (req.body?.branch_id !== undefined) {
+      const branch = db.branches.find((b) => Number(b.id) === Number(req.body.branch_id));
+      if (!branch) return fail(res, 'Branch tidak valid.', 422);
+      r.branch_id = branch.id;
+    }
+    if (req.body?.capacity !== undefined) {
+      r.capacity = Math.max(1, Math.min(2000, Number(req.body.capacity || 1)));
+    }
+    if (req.body?.is_active !== undefined) r.is_active = Boolean(req.body.is_active);
+    r.updated_at = new Date().toISOString();
+    return ok(res, hydratePhysicalRoom(r), 'Ruangan berhasil diperbarui');
   });
+
   router.delete('/admin/physical-rooms/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
-    const idx = db.physicalRooms.findIndex((x) => x.id === Number(req.params.id));
-    if (idx >= 0) db.physicalRooms.splice(idx, 1);
-    return ok(res, null, 'Ruang kelas dihapus');
+    const id = Number(req.params.id);
+    const idx = db.physicalRooms.findIndex((x) => Number(x.id) === id);
+    if (idx < 0) return fail(res, 'Ruangan tidak ditemukan.', 404);
+    db.physicalRooms.splice(idx, 1);
+    db.availableTimes.forEach((slot) => {
+      if (Number(slot.physical_room_id) === id) slot.physical_room_id = null;
+    });
+    return ok(res, null, 'Ruangan berhasil dihapus');
   });
 
   // ---- Learning & Curriculum ----
@@ -2715,22 +3118,314 @@ export function createAdminRouter(db, auth, upload) {
     return ok(res, null, 'Mentor diarsipkan (soft delete)');
   });
 
-  router.get('/learning/available-times', auth.requireAuth, auth.requireAdmin, (_req, res) => ok(res, db.availableTimes, 'Available times retrieved'));
+  // ---- Schedule Tool: Available Time (Dual Flow Admin<->Mentor->Student & 9 Statuses) ----
+  const ACTIVE_SLOT_STATUSES = new Set([
+    'available',
+    'selected',
+    'pending',
+    'confirmed',
+    'in_progress',
+    'reschedule',
+  ]);
+  const ALLOWED_TEACHING_MODES = new Set(['ONLINE', 'OFFLINE', 'HYBRID']);
+
+  const timeToMinutes = (hhmm) => {
+    const parts = String(hhmm || '').split(':').map(Number);
+    if (parts.length < 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) return null;
+    return parts[0] * 60 + parts[1];
+  };
+
+  const minutesToTime = (total) => {
+    const h = Math.floor(total / 60) % 24;
+    const m = total % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  };
+
+  const computeDurationMinutes = (startTime, endTime, fallback = 60) => {
+    const s = timeToMinutes(startTime);
+    const e = timeToMinutes(endTime);
+    if (s === null || e === null || e <= s) return Math.max(15, Number(fallback || 60));
+    return e - s;
+  };
+
+  const hydrateAvailableSlot = (slot) => {
+    const mentor = db.mentors.find((m) => Number(m.id) === Number(slot.mentor_id)) || null;
+    const mentorUser = mentor ? db.users.find((u) => Number(u.id) === Number(mentor.user_id)) || null : null;
+    const mentorBranch = mentor?.branch_id
+      ? db.branches.find((b) => Number(b.id) === Number(mentor.branch_id)) || null
+      : null;
+    const teachingBranch = slot.branch_id
+      ? db.branches.find((b) => Number(b.id) === Number(slot.branch_id)) || null
+      : mentorBranch;
+    const room = slot.physical_room_id
+      ? db.physicalRooms.find((r) => Number(r.id) === Number(slot.physical_room_id)) || null
+      : null;
+    const student = slot.student_id
+      ? db.users.find((u) => Number(u.id) === Number(slot.student_id)) || null
+      : null;
+    const dateStr = String(slot.date || '').slice(0, 10);
+    const startTime = String(slot.start_time || '09:00').slice(0, 5);
+    const endTime = String(slot.end_time || '10:30').slice(0, 5);
+    const durationMinutes = computeDurationMinutes(startTime, endTime, slot.duration_minutes);
+    const status = normalizeSlotStatus(slot.slot_status);
+    const teachingMode = ALLOWED_TEACHING_MODES.has(String(slot.teaching_mode || '').toUpperCase())
+      ? String(slot.teaching_mode).toUpperCase()
+      : 'ONLINE';
+    const mentorTopics = mentor ? resolveMentorTopics(mentor) : [];
+
+    return {
+      ...slot,
+      date: dateStr,
+      day_name: getIndonesianDayName(dateStr),
+      start_time: startTime,
+      end_time: endTime,
+      duration_minutes: durationMinutes,
+      teaching_mode: teachingMode,
+      source_flow: slot.source_flow === 'mentor_to_admin' ? 'mentor_to_admin' : 'admin_to_mentor',
+      slot_status: status,
+      learning_topic: slot.learning_topic || mentorTopics[0]?.name || 'Umum',
+      mentor: mentor
+        ? {
+            id: mentor.id,
+            name: mentor.name || mentorUser?.name || `Mentor #${mentor.id}`,
+            branch_id: mentor.branch_id || null,
+            learning_topics: mentorTopics,
+          }
+        : null,
+      mentor_branch: mentorBranch
+        ? { id: mentorBranch.id, name: mentorBranch.name, code: mentorBranch.code, type: normalizeBranchType(mentorBranch.type) }
+        : null,
+      branch_id: teachingBranch ? teachingBranch.id : null,
+      branch: teachingBranch
+        ? { id: teachingBranch.id, name: teachingBranch.name, code: teachingBranch.code, type: normalizeBranchType(teachingBranch.type) }
+        : null,
+      physical_room: room
+        ? { id: room.id, room_name: room.room_name || room.name, code: room.code || '' }
+        : null,
+      student: student ? { id: student.id, name: student.name, email: student.email } : null,
+    };
+  };
+
+  router.get('/learning/available-times', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    if (!Array.isArray(db.availableTimes)) db.availableTimes = [];
+    const allHydrated = db.availableTimes.map(hydrateAvailableSlot);
+    const byStatus = SLOT_STATUS_LIST.reduce((acc, st) => {
+      acc[st] = 0;
+      return acc;
+    }, {});
+    allHydrated.forEach((s) => {
+      byStatus[s.slot_status] = (byStatus[s.slot_status] || 0) + 1;
+    });
+    const stats = {
+      all: allHydrated.length,
+      active: allHydrated.filter((s) => ACTIVE_SLOT_STATUSES.has(s.slot_status)).length,
+      by_status: byStatus,
+    };
+
+    let list = [...allHydrated];
+    if (req.query.mentor_id && req.query.mentor_id !== 'all') {
+      list = list.filter((s) => Number(s.mentor_id) === Number(req.query.mentor_id));
+    }
+    if (req.query.mentor_branch_id && req.query.mentor_branch_id !== 'all') {
+      list = list.filter((s) => Number(s.mentor_branch?.id) === Number(req.query.mentor_branch_id));
+    }
+    if (req.query.branch_id && req.query.branch_id !== 'all') {
+      list = list.filter((s) => Number(s.branch_id) === Number(req.query.branch_id));
+    }
+    if (req.query.teaching_mode && req.query.teaching_mode !== 'all') {
+      const mode = String(req.query.teaching_mode).toUpperCase();
+      list = list.filter((s) => s.teaching_mode === mode);
+    }
+    if (req.query.source_flow && req.query.source_flow !== 'all') {
+      list = list.filter((s) => s.source_flow === String(req.query.source_flow));
+    }
+    if (req.query.slot_status && req.query.slot_status !== 'all') {
+      const filterStatus = String(req.query.slot_status).toLowerCase();
+      if (filterStatus === 'active') {
+        list = list.filter((s) => ACTIVE_SLOT_STATUSES.has(s.slot_status));
+      } else {
+        list = list.filter((s) => s.slot_status === normalizeSlotStatus(filterStatus));
+      }
+    }
+    if (req.query.start_date) {
+      list = list.filter((s) => s.date >= String(req.query.start_date).slice(0, 10));
+    }
+    if (req.query.end_date) {
+      list = list.filter((s) => s.date <= String(req.query.end_date).slice(0, 10));
+    }
+    if (req.query.learning_topic) {
+      const q = String(req.query.learning_topic).trim().toLowerCase();
+      list = list.filter((s) =>
+        `${s.learning_topic || ''} ${s.mentor?.name || ''} ${s.mentor_branch?.name || ''} ${s.branch?.name || ''} ${s.location || ''}`
+          .toLowerCase()
+          .includes(q)
+      );
+    }
+
+    list.sort((a, b) => `${a.date} ${a.start_time}`.localeCompare(`${b.date} ${b.start_time}`));
+    const { items, meta } = paginate(list, req.query.page || 1, req.query.per_page || 15);
+    return ok(res, items, 'Available times retrieved', 200, { stats, meta });
+  });
+
+  router.post('/learning/available-times', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    if (!Array.isArray(db.availableTimes)) db.availableTimes = [];
+    const mentorId = Number(req.body?.mentor_id);
+    const mentor = db.mentors.find((m) => Number(m.id) === mentorId);
+    if (!mentor) return fail(res, 'Mentor wajib dipilih.', 422);
+    const dateStr = String(req.body?.date || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return fail(res, 'Tanggal wajib berformat YYYY-MM-DD.', 422);
+    const startTime = String(req.body?.start_time || '').slice(0, 5);
+    const endTime = String(req.body?.end_time || '').slice(0, 5);
+    const sMin = timeToMinutes(startTime);
+    const eMin = timeToMinutes(endTime);
+    if (sMin === null || eMin === null || eMin <= sMin) {
+      return fail(res, 'Jam selesai harus lebih besar dari jam mulai.', 422);
+    }
+    const teachingMode = ALLOWED_TEACHING_MODES.has(String(req.body?.teaching_mode || '').toUpperCase())
+      ? String(req.body.teaching_mode).toUpperCase()
+      : 'ONLINE';
+    const slot = {
+      id: nextId(db.availableTimes),
+      mentor_id: mentor.id,
+      branch_id: req.body?.branch_id ? Number(req.body.branch_id) : (mentor.branch_id || null),
+      physical_room_id: req.body?.physical_room_id ? Number(req.body.physical_room_id) : null,
+      learning_topic: String(req.body?.learning_topic || '').trim() || resolveMentorTopics(mentor)[0]?.name || 'Umum',
+      date: dateStr,
+      start_time: startTime,
+      end_time: endTime,
+      duration_minutes: eMin - sMin,
+      teaching_mode: teachingMode,
+      source_flow: req.body?.source_flow === 'mentor_to_admin' ? 'mentor_to_admin' : 'admin_to_mentor',
+      student_id: req.body?.student_id ? Number(req.body.student_id) : null,
+      slot_status: normalizeSlotStatus(req.body?.slot_status || 'available'),
+      location: String(req.body?.location || '').trim() || (teachingMode === 'ONLINE' ? 'Online Meeting' : 'Ruang Cabang'),
+      notes: String(req.body?.notes || '').trim(),
+      created_at: new Date().toISOString(),
+    };
+    db.availableTimes.unshift(slot);
+    return ok(res, hydrateAvailableSlot(slot), 'Slot jadwal berhasil dibuat', 201);
+  });
+
   router.post('/learning/available-times/bulk-generate', auth.requireAuth, auth.requireAdmin, (req, res) => {
-    const slot = { id: nextId(db.availableTimes), mentor_id: req.body?.mentor_id || 1, branch_id: req.body?.branch_id || 1, learning_topic: req.body?.learning_topic || 'Umum', date: req.body?.start_date || new Date().toISOString().slice(0, 10), start_time: req.body?.start_time || '16:00', end_time: req.body?.end_time || '17:30', slot_status: req.body?.slot_status || 'available', location: req.body?.location || 'Ruang Online' };
-    db.availableTimes.push(slot);
-    return ok(res, [slot], 'Jadwal ketersediaan berhasil digenerate', 201);
+    if (!Array.isArray(db.availableTimes)) db.availableTimes = [];
+    const mentorId = Number(req.body?.mentor_id);
+    const mentor = db.mentors.find((m) => Number(m.id) === mentorId);
+    if (!mentor) return fail(res, 'Mentor wajib dipilih.', 422);
+
+    const startDate = String(req.body?.start_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const endDate = String(req.body?.end_date || startDate).slice(0, 10);
+    const repeatType = ['daily', 'weekly', 'monthly'].includes(String(req.body?.repeat_type || '').toLowerCase())
+      ? String(req.body.repeat_type).toLowerCase()
+      : 'weekly';
+    const repeatInterval = Math.max(1, Math.min(36, Math.floor(Number(req.body?.repeat_interval) || 1)));
+    const daysOfWeek = Array.isArray(req.body?.days_of_week) ? req.body.days_of_week.map(Number) : [1, 2, 3, 4, 5];
+    const winStart = timeToMinutes(req.body?.start_time || '09:00');
+    const winEnd = timeToMinutes(req.body?.end_time || '12:00');
+    const duration = Math.max(15, Number(req.body?.duration_minutes || 90));
+    const breakMin = Math.max(0, Number(req.body?.break_minutes || 0));
+    if (winStart === null || winEnd === null || winEnd < winStart + duration) {
+      return fail(res, 'Rentang jam tidak mencukupi untuk durasi yang dipilih.', 422);
+    }
+
+    const dates = expandRecurringDates({
+      startDate,
+      endDate,
+      repeatType,
+      repeatInterval,
+      daysOfWeek,
+      maxDates: 120,
+    });
+    if (dates.length === 0) {
+      return fail(res, 'Tidak ada tanggal yang cocok dengan aturan pengulangan yang dipilih.', 422);
+    }
+
+    const teachingMode = ALLOWED_TEACHING_MODES.has(String(req.body?.teaching_mode || '').toUpperCase())
+      ? String(req.body.teaching_mode).toUpperCase()
+      : 'ONLINE';
+    const createdSlots = [];
+
+    for (const dStr of dates) {
+      if (createdSlots.length >= 120) break;
+      let t = winStart;
+      while (t + duration <= winEnd && createdSlots.length < 120) {
+        const slot = {
+          id: nextId(db.availableTimes),
+          mentor_id: mentor.id,
+          branch_id: req.body?.branch_id ? Number(req.body.branch_id) : (mentor.branch_id || null),
+          physical_room_id: req.body?.physical_room_id ? Number(req.body.physical_room_id) : null,
+          learning_topic: String(req.body?.learning_topic || '').trim() || resolveMentorTopics(mentor)[0]?.name || 'Umum',
+          date: dStr,
+          start_time: minutesToTime(t),
+          end_time: minutesToTime(t + duration),
+          duration_minutes: duration,
+          teaching_mode: teachingMode,
+          source_flow: req.body?.source_flow === 'mentor_to_admin' ? 'mentor_to_admin' : 'admin_to_mentor',
+          repeat_type: repeatType,
+          repeat_interval: repeatInterval,
+          student_id: null,
+          slot_status: normalizeSlotStatus(req.body?.slot_status || 'available'),
+          location: String(req.body?.location || '').trim() || (teachingMode === 'ONLINE' ? 'Online Meeting' : 'Ruang Cabang'),
+          notes: String(req.body?.notes || '').trim(),
+          created_at: new Date().toISOString(),
+        };
+        db.availableTimes.push(slot);
+        createdSlots.push(hydrateAvailableSlot(slot));
+        t += duration + breakMin;
+      }
+    }
+
+    if (createdSlots.length === 0) {
+      return fail(res, 'Tidak ada slot yang cocok dengan rentang tanggal dan aturan pengulangan yang dipilih.', 422);
+    }
+    const repeatLabel = repeatType === 'daily' ? 'harian' : repeatType === 'monthly' ? 'bulanan' : 'pekanan';
+    return ok(
+      res,
+      createdSlots,
+      `${createdSlots.length} slot jadwal (${repeatLabel}) berhasil digenerate`,
+      201
+    );
   });
+
+  router.post('/learning/available-times/:id/forward-to-student', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const s = db.availableTimes.find((x) => Number(x.id) === Number(req.params.id));
+    if (!s) return fail(res, 'Slot tidak ditemukan.', 404);
+    s.slot_status = 'available';
+    if (req.body?.notes !== undefined) s.notes = String(req.body.notes || '').trim();
+    s.forwarded_by_admin_id = req.user.id;
+    s.forwarded_at = new Date().toISOString();
+    return ok(res, hydrateAvailableSlot(s), 'Slot disetujui & diteruskan ke student');
+  });
+
   router.patch('/learning/available-times/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
-    const s = db.availableTimes.find((x) => x.id === Number(req.params.id));
-    if (!s) return fail(res, 'Slot tidak ditemukan', 404);
-    safePatch(s, req.body, { id: s.id });
-    return ok(res, s, 'Slot diperbarui');
+    const s = db.availableTimes.find((x) => Number(x.id) === Number(req.params.id));
+    if (!s) return fail(res, 'Slot tidak ditemukan.', 404);
+    if (req.body?.mentor_id !== undefined) s.mentor_id = Number(req.body.mentor_id);
+    if (req.body?.branch_id !== undefined) s.branch_id = req.body.branch_id ? Number(req.body.branch_id) : null;
+    if (req.body?.physical_room_id !== undefined) s.physical_room_id = req.body.physical_room_id ? Number(req.body.physical_room_id) : null;
+    if (req.body?.learning_topic !== undefined) s.learning_topic = String(req.body.learning_topic || '').trim() || 'Umum';
+    if (req.body?.date !== undefined) s.date = String(req.body.date).slice(0, 10);
+    if (req.body?.start_time !== undefined) s.start_time = String(req.body.start_time).slice(0, 5);
+    if (req.body?.end_time !== undefined) s.end_time = String(req.body.end_time).slice(0, 5);
+    if (req.body?.teaching_mode !== undefined) {
+      const m = String(req.body.teaching_mode).toUpperCase();
+      if (ALLOWED_TEACHING_MODES.has(m)) s.teaching_mode = m;
+    }
+    if (req.body?.source_flow !== undefined) {
+      s.source_flow = req.body.source_flow === 'mentor_to_admin' ? 'mentor_to_admin' : 'admin_to_mentor';
+    }
+    if (req.body?.slot_status !== undefined) s.slot_status = normalizeSlotStatus(req.body.slot_status);
+    if (req.body?.location !== undefined) s.location = String(req.body.location || '').trim();
+    if (req.body?.notes !== undefined) s.notes = String(req.body.notes || '').trim();
+    s.duration_minutes = computeDurationMinutes(s.start_time, s.end_time, s.duration_minutes);
+    s.updated_at = new Date().toISOString();
+    return ok(res, hydrateAvailableSlot(s), 'Slot jadwal diperbarui');
   });
+
   router.delete('/learning/available-times/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
-    const idx = db.availableTimes.findIndex((x) => x.id === Number(req.params.id));
-    if (idx >= 0) db.availableTimes.splice(idx, 1);
-    return ok(res, null, 'Slot dihapus');
+    const idx = db.availableTimes.findIndex((x) => Number(x.id) === Number(req.params.id));
+    if (idx < 0) return fail(res, 'Slot tidak ditemukan.', 404);
+    db.availableTimes.splice(idx, 1);
+    return ok(res, null, 'Slot jadwal dihapus');
   });
 
   router.get('/learning/components/schedules', auth.requireAuth, auth.requireAdmin, (_req, res) => ok(res, db.scheduleComponents, 'Schedules retrieved'));
@@ -2877,11 +3572,31 @@ export function createAdminRouter(db, auth, upload) {
     };
   };
 
-  const ALLOWED_CONTENT_FORMATS = new Set(['auto', 'html', 'markdown', 'latex']);
+  const ALLOWED_CONTENT_FORMATS = new Set(['auto', 'html', 'markdown', 'latex', 'xml', 'svg', 'yaml', 'json', 'css', 'js']);
+  const PLAIN_CODE_FORMATS = new Set(['xml', 'svg', 'yaml', 'json', 'css', 'js']);
 
   const normalizeContentFormat = (val) => {
     const raw = String(val || 'auto').toLowerCase();
     return ALLOWED_CONTENT_FORMATS.has(raw) ? raw : 'auto';
+  };
+
+  const normalizeColumnSpan = (val) => {
+    return val === 'half' || val === 'third' ? val : 'full';
+  };
+
+  const sanitizeScheduleDate = (raw) => {
+    const val = String(raw || '').trim();
+    if (!val) return '';
+    const d = new Date(val);
+    if (Number.isNaN(d.getTime())) return '';
+    return val.slice(0, 40);
+  };
+
+  const sanitizeTargetPath = (raw) => {
+    const val = String(raw || '').trim();
+    if (!val) return '';
+    if (!val.startsWith('/') || val.startsWith('//')) return '';
+    return val.slice(0, 140);
   };
 
   const sanitizeAssetUrl = (raw, fallback = '') => {
@@ -2918,6 +3633,12 @@ export function createAdminRouter(db, auth, upload) {
         if (d.page_ids.map(Number).includes(Number(pageId))) usages.push(`${sec.name} · Kartu Halaman`);
       }
     }
+    const announcement = db.landingLayout?.announcement_bar || {};
+    if (Number(announcement.cta?.page_id) === Number(pageId)) usages.push('Announcement Bar · Tombol CTA');
+    const popups = Array.isArray(db.landingLayout?.popups) ? db.landingLayout.popups : [];
+    popups.forEach((pop, idx) => {
+      if (Number(pop?.cta?.page_id) === Number(pageId)) usages.push(`Pop-up · ${pop.name || `#${idx + 1}`}`);
+    });
     const footer = db.landingLayout?.footer || {};
     if (Number(footer.cta_primary?.page_id) === Number(pageId)) usages.push('Footer · Tombol Utama');
     if (Number(footer.cta_secondary?.page_id) === Number(pageId)) usages.push('Footer · Tombol Sekunder');
@@ -2964,9 +3685,80 @@ export function createAdminRouter(db, auth, upload) {
     };
   };
 
+  const hydrateAnnouncementBar = (raw, prevRaw) => {
+    const a = raw || {};
+    const prev = prevRaw || {};
+    const accent = ['chart-2', 'chart-3', 'chart-4', 'chart-5', 'primary'].includes(a.accent) ? a.accent : 'chart-4';
+    const text = String(a.text || '').trim().slice(0, 220);
+    const cta = sanitizeLinkObject(a.cta, db.cmsPages);
+    const dismissible = a.dismissible !== false;
+    const starts_at = sanitizeScheduleDate(a.starts_at);
+    const ends_at = sanitizeScheduleDate(a.ends_at);
+
+    const prevSig = `${prev.text || ''}|${prev.accent || ''}|${prev.cta?.label || ''}|${prev.cta?.url || ''}`;
+    const nextSig = `${text}|${accent}|${cta?.label || ''}|${cta?.url || ''}`;
+    const revision_key =
+      prevSig && prevSig !== nextSig
+        ? `rev-${Date.now().toString(36)}`
+        : String(a.revision_key || prev.revision_key || 'rev-default-1').slice(0, 64);
+
+    return {
+      enabled: Boolean(a.enabled),
+      text,
+      accent,
+      cta,
+      dismissible,
+      starts_at,
+      ends_at,
+      revision_key,
+    };
+  };
+
+  const hydratePopups = (rawList) => {
+    return (Array.isArray(rawList) ? rawList : [])
+      .filter((p) => p && typeof p === 'object')
+      .slice(0, 10)
+      .map((p, idx) => {
+        const trigger = ['delay', 'scroll', 'exit_intent'].includes(p.trigger) ? p.trigger : 'delay';
+        const maxTrigger = trigger === 'scroll' ? 100 : 120;
+        const defaultTrigger = trigger === 'scroll' ? 40 : 3;
+        const rawTargetPaths = Array.isArray(p.target_paths) ? p.target_paths : [];
+        const target_paths = rawTargetPaths
+          .map(sanitizeTargetPath)
+          .filter(Boolean)
+          .slice(0, 20);
+
+        return {
+          id: String(p.id || `popup-${Date.now().toString(36)}-${idx}`).slice(0, 80),
+          name: String(p.name || `Pop-up #${idx + 1}`).trim().slice(0, 80),
+          enabled: Boolean(p.enabled),
+          content_mode: p.content_mode === 'custom_code' ? 'custom_code' : 'visual',
+          style: ['modal', 'slide_in', 'floating_bar'].includes(p.style) ? p.style : 'modal',
+          image_url: sanitizeAssetUrl(p.image_url, ''),
+          title: String(p.title || '').trim().slice(0, 140),
+          description: String(p.description || '').trim().slice(0, 400),
+          cta: sanitizeLinkObject(p.cta, db.cmsPages),
+          html: String(p.html || '').slice(0, 80000),
+          css: String(p.css || '').slice(0, 40000),
+          js: String(p.js || '').slice(0, 40000),
+          min_height: Math.min(1200, Math.max(80, Number(p.min_height || 240))),
+          trigger,
+          trigger_value: Math.min(maxTrigger, Math.max(0, Number.isFinite(Number(p.trigger_value)) ? Number(p.trigger_value) : defaultTrigger)),
+          frequency: ['always', 'once_per_session', 'once_per_day', 'once_forever'].includes(p.frequency)
+            ? p.frequency
+            : 'once_per_session',
+          target_scope: ['home', 'all', 'custom'].includes(p.target_scope) ? p.target_scope : 'home',
+          target_paths,
+          starts_at: sanitizeScheduleDate(p.starts_at),
+          ends_at: sanitizeScheduleDate(p.ends_at),
+        };
+      });
+  };
+
   const hydrateFooter = (raw) => {
     const f = raw || {};
     const soc = f.social_links || {};
+    const cc = f.custom_code || {};
     const columns = (Array.isArray(f.columns) ? f.columns : []).slice(0, 4).map((col, idx) => ({
       id: String(col?.id || `col-${idx + 1}`),
       title: String(col?.title || `Kolom ${idx + 1}`).trim().slice(0, 60),
@@ -2978,6 +3770,9 @@ export function createAdminRouter(db, auth, upload) {
 
     return {
       show_cta_banner: f.show_cta_banner !== false,
+      show_contact: f.show_contact !== false,
+      show_social: f.show_social !== false,
+      show_bottom_bar: f.show_bottom_bar !== false,
       cta_title: String(f.cta_title || 'Mulai Perjalanan Belajar Anda').trim().slice(0, 120),
       cta_description: String(f.cta_description || '').trim().slice(0, 320),
       cta_primary: sanitizeLinkObject(f.cta_primary, db.cmsPages),
@@ -2988,6 +3783,13 @@ export function createAdminRouter(db, auth, upload) {
       address: String(f.address || '').trim().slice(0, 220),
       copyright_text: String(f.copyright_text || 'Arkanin. Hak cipta dilindungi.').trim().slice(0, 160),
       auto_include_footer_pages: f.auto_include_footer_pages !== false,
+      custom_code: {
+        enabled: Boolean(cc.enabled),
+        html: String(cc.html || '').slice(0, 80000),
+        css: String(cc.css || '').slice(0, 40000),
+        js: String(cc.js || '').slice(0, 40000),
+        min_height: Math.min(1200, Math.max(80, Number(cc.min_height || 120))),
+      },
       social_links: {
         facebook: sanitizeSocialUrl(soc.facebook),
         instagram: sanitizeSocialUrl(soc.instagram),
@@ -3015,6 +3817,9 @@ export function createAdminRouter(db, auth, upload) {
         } else if (sec.type === 'featured_programs' || sec.type === 'exam_cta') {
           d.cta = sanitizeLinkObject(d.cta, db.cmsPages);
         } else if (sec.type === 'content_showcase') {
+          d.source_mode = d.source_mode === 'latest' ? 'latest' : 'manual';
+          d.display_style = d.display_style === 'list' ? 'list' : 'cards';
+          d.limit = Math.min(12, Math.max(1, Number(d.limit || 6)));
           const validIds = (Array.isArray(d.page_ids) ? d.page_ids : [])
             .map(Number)
             .filter((pid) => db.cmsPages.some((p) => Number(p.id) === pid));
@@ -3030,6 +3835,7 @@ export function createAdminRouter(db, auth, upload) {
           ...sec,
           enabled: sec.enabled !== false,
           order: idx + 1,
+          column_span: normalizeColumnSpan(sec.column_span),
           data: d,
         };
       });
@@ -3038,6 +3844,11 @@ export function createAdminRouter(db, auth, upload) {
       updated_at: layoutObj?.updated_at || new Date().toISOString(),
       updated_by: layoutObj?.updated_by || 'Admin',
       branding: hydrateBranding(layoutObj?.branding || db.defaultLandingLayout?.branding),
+      announcement_bar: hydrateAnnouncementBar(
+        layoutObj?.announcement_bar || db.defaultLandingLayout?.announcement_bar,
+        layoutObj?.announcement_bar
+      ),
+      popups: hydratePopups(layoutObj?.popups || db.defaultLandingLayout?.popups),
       footer: hydrateFooter(layoutObj?.footer || db.defaultLandingLayout?.footer),
       sections,
     };
@@ -3101,16 +3912,18 @@ export function createAdminRouter(db, auth, upload) {
       return fail(res, `Slug "/${cleanSlug}" sudah digunakan halaman lain.`, 422);
     }
 
+    const normalizedFormat = normalizeContentFormat(req.body?.content_format);
+    const isPlainCode = PLAIN_CODE_FORMATS.has(normalizedFormat);
     const now = new Date().toISOString();
     const page = {
       id: nextId(db.cmsPages),
       title,
       slug: cleanSlug,
       excerpt: String(req.body?.excerpt || '').trim() || null,
-      content: sanitizeCmsContent(req.body?.content || ''),
+      content: isPlainCode ? String(req.body?.content || '').slice(0, 120000) : sanitizeCmsContent(req.body?.content || ''),
       status: String(req.body?.status || 'draft').toLowerCase() === 'published' ? 'published' : 'draft',
       editor_mode: req.body?.editor_mode === 'code' ? 'code' : 'visual',
-      content_format: normalizeContentFormat(req.body?.content_format),
+      content_format: normalizedFormat,
       template: ['default', 'centered', 'full-width'].includes(req.body?.template) ? req.body.template : 'centered',
       show_in_footer: Boolean(req.body?.show_in_footer),
       author_id: req.user.id,
@@ -3147,16 +3960,21 @@ export function createAdminRouter(db, auth, upload) {
       p.slug = cleanSlug;
     }
 
-    if (req.body?.content !== undefined) p.content = sanitizeCmsContent(req.body.content);
+    if (req.body?.content_format !== undefined) {
+      p.content_format = normalizeContentFormat(req.body.content_format);
+    }
+    const effectiveIsPlainCode = PLAIN_CODE_FORMATS.has(normalizeContentFormat(p.content_format));
+    if (req.body?.content !== undefined) {
+      p.content = effectiveIsPlainCode ? String(req.body.content || '').slice(0, 120000) : sanitizeCmsContent(req.body.content);
+    } else if (!effectiveIsPlainCode) {
+      p.content = sanitizeCmsContent(p.content);
+    }
     if (req.body?.excerpt !== undefined) p.excerpt = String(req.body.excerpt || '').trim() || null;
     if (req.body?.status !== undefined) {
       p.status = String(req.body.status).toLowerCase() === 'published' ? 'published' : 'draft';
     }
     if (req.body?.editor_mode !== undefined) {
       p.editor_mode = req.body.editor_mode === 'code' ? 'code' : 'visual';
-    }
-    if (req.body?.content_format !== undefined) {
-      p.content_format = normalizeContentFormat(req.body.content_format);
     }
     if (req.body?.template !== undefined && ['default', 'centered', 'full-width'].includes(req.body.template)) {
       p.template = req.body.template;
@@ -3204,6 +4022,21 @@ export function createAdminRouter(db, auth, upload) {
           d.page_ids = d.page_ids.filter((pid) => Number(pid) !== id);
         }
       }
+    }
+    if (db.landingLayout?.announcement_bar && Number(db.landingLayout.announcement_bar.cta?.page_id) === id) {
+      db.landingLayout.announcement_bar.cta = {
+        label: db.landingLayout.announcement_bar.cta.label || 'Selengkapnya',
+        source_type: 'route',
+        page_id: null,
+        url: '/',
+      };
+    }
+    if (Array.isArray(db.landingLayout?.popups)) {
+      db.landingLayout.popups.forEach((pop) => {
+        if (Number(pop?.cta?.page_id) === id) {
+          pop.cta = { label: pop.cta.label || 'Selengkapnya', source_type: 'route', page_id: null, url: '/' };
+        }
+      });
     }
     const footer = db.landingLayout?.footer;
     if (footer) {
@@ -3279,7 +4112,7 @@ export function createAdminRouter(db, auth, upload) {
 
     const sanitizedSections = incomingSections
       .filter((sec) => sec && typeof sec === 'object' && allowedTypes.has(sec.type))
-      .slice(0, 30)
+      .slice(0, 40)
       .map((sec, idx) => {
         const d = JSON.parse(JSON.stringify(sec.data || {}));
 
@@ -3325,6 +4158,9 @@ export function createAdminRouter(db, auth, upload) {
         } else if (sec.type === 'content_showcase') {
           d.title = String(d.title || 'Informasi Penting').trim().slice(0, 100);
           d.subtitle = String(d.subtitle || '').trim().slice(0, 200);
+          d.source_mode = d.source_mode === 'latest' ? 'latest' : 'manual';
+          d.display_style = d.display_style === 'list' ? 'list' : 'cards';
+          d.limit = Math.min(12, Math.max(1, Number(d.limit || 6)));
           d.page_ids = (Array.isArray(d.page_ids) ? d.page_ids : [])
             .map(Number)
             .filter((pid) => db.cmsPages.some((p) => Number(p.id) === pid));
@@ -3343,6 +4179,7 @@ export function createAdminRouter(db, auth, upload) {
           name: String(sec.name || sec.type).trim().slice(0, 80),
           enabled: sec.enabled !== false,
           order: idx + 1,
+          column_span: normalizeColumnSpan(sec.column_span),
           data: d,
         };
       });
@@ -3353,13 +4190,19 @@ export function createAdminRouter(db, auth, upload) {
       branding: req.body?.branding
         ? hydrateBranding(req.body.branding)
         : hydrateBranding(db.landingLayout?.branding || db.defaultLandingLayout?.branding),
+      announcement_bar: req.body?.announcement_bar
+        ? hydrateAnnouncementBar(req.body.announcement_bar, db.landingLayout?.announcement_bar)
+        : hydrateAnnouncementBar(db.landingLayout?.announcement_bar || db.defaultLandingLayout?.announcement_bar, db.landingLayout?.announcement_bar),
+      popups: Array.isArray(req.body?.popups)
+        ? hydratePopups(req.body.popups)
+        : hydratePopups(db.landingLayout?.popups || db.defaultLandingLayout?.popups),
       footer: req.body?.footer
         ? hydrateFooter(req.body.footer)
         : hydrateFooter(db.landingLayout?.footer || db.defaultLandingLayout?.footer),
       sections: sanitizedSections,
     };
 
-    return ok(res, hydrateAdminLandingLayout(db.landingLayout), 'Layout halaman beranda, identitas & footer berhasil disimpan');
+    return ok(res, hydrateAdminLandingLayout(db.landingLayout), 'Layout halaman beranda, pengumuman, pop-up, identitas & footer berhasil disimpan');
   });
 
   router.post('/cms/landing-layout/reset', auth.requireAuth, auth.requireAdmin, (req, res) => {
@@ -3369,43 +4212,806 @@ export function createAdminRouter(db, auth, upload) {
     return ok(res, hydrateAdminLandingLayout(db.landingLayout), 'Layout beranda dikembalikan ke pengaturan awal');
   });
 
-  // ---- CBT Assessment Admin ----
-  router.get('/assessment/contexts', auth.requireAuth, auth.requireAdmin, (_req, res) => ok(res, db.assessmentContexts, 'Contexts retrieved'));
-  router.get('/assessment/contexts/:id', auth.requireAuth, auth.requireAdmin, (req, res) => ok(res, db.assessmentContexts.find((c) => c.id === Number(req.params.id)) || null, 'Context'));
-  router.post('/assessment/contexts', auth.requireAuth, auth.requireAdmin, (req, res) => { const c = { id: nextId(db.assessmentContexts), created_at: new Date().toISOString(), ...req.body }; db.assessmentContexts.unshift(c); return ok(res, c, 'Context dibuat', 201); });
-  router.put('/assessment/contexts/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { const c = db.assessmentContexts.find((x) => x.id === Number(req.params.id)); if (c) safePatch(c, req.body, { id: c.id }); return ok(res, c, 'Context diperbarui'); });
-  router.delete('/assessment/contexts/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { const i = db.assessmentContexts.findIndex((x) => x.id === Number(req.params.id)); if (i >= 0) db.assessmentContexts.splice(i, 1); return ok(res, null, 'Context dihapus'); });
+  // ---- Assessment Tools (Context Bank & Question Bank) ----
+  const ALLOWED_CONTEXT_MEDIA_TYPES = new Set(['text', 'image', 'audio', 'video', 'case_study']);
+  const ALLOWED_ASSESSMENT_FORMATS = new Set(['auto', 'html', 'markdown', 'latex']);
+  const ALLOWED_QUESTION_TYPES = [
+    'single_choice',
+    'mcma',
+    'true_false',
+    'short_answer',
+    'matching',
+    'hotspot',
+    'essay',
+  ];
+  const ALLOWED_QUESTION_TYPE_SET = new Set(ALLOWED_QUESTION_TYPES);
+  const ALLOWED_DIFFICULTIES = new Set(['easy', 'medium', 'hard', 'hots']);
+  const ALLOWED_QUESTION_STATUSES = new Set(['draft', 'pending_review', 'under_review', 'approved', 'revision_needed', 'rejected']);
 
-  router.get('/assessment/questions', auth.requireAuth, auth.requireAdmin, (req, res) => {
-    let list = [...db.questions];
-    if (req.query.type) list = list.filter((q) => q.type === req.query.type);
-    if (req.query.difficulty) list = list.filter((q) => q.difficulty === req.query.difficulty);
-    if (req.query.status) list = list.filter((q) => q.status === req.query.status);
-    if (req.query.search) {
-      const s = String(req.query.search).toLowerCase();
-      list = list.filter((q) => q.stem.toLowerCase().includes(s));
-    }
-    return ok(res, list, 'Questions retrieved');
+  const normalizeQuestionType = (raw) => {
+    const t = String(raw || 'single_choice').trim().toLowerCase();
+    if (t === 'single' || t === 'mcq') return 'single_choice';
+    if (t === 'multiple' || t === 'multiple_choice' || t === 'complex') return 'mcma';
+    if (t === 'categorize' || t === 'boolean') return 'true_false';
+    if (t === 'fill_blank' || t === 'fill_in_the_blank') return 'short_answer';
+    if (t === 'reorder' || t === 'drag_drop') return 'matching';
+    if (t === 'hot_text') return 'hotspot';
+    if (t === 'uraian') return 'essay';
+    return ALLOWED_QUESTION_TYPE_SET.has(t) ? t : 'single_choice';
+  };
+
+  const normalizeQuestionStatus = (raw) => {
+    const s = String(raw || 'draft').trim().toLowerCase();
+    if (s === 'under_review') return 'pending_review';
+    if (s === 'rejected') return 'revision_needed';
+    return ALLOWED_QUESTION_STATUSES.has(s) ? s : 'draft';
+  };
+
+  const ensureAssessmentCollections = () => {
+    if (!Array.isArray(db.contextTopics)) db.contextTopics = [];
+    if (!Array.isArray(db.questionTags)) db.questionTags = [];
+    if (!Array.isArray(db.assessmentContexts)) db.assessmentContexts = [];
+    if (!Array.isArray(db.questions)) db.questions = [];
+    if (!Array.isArray(db.learningTopics)) db.learningTopics = [];
+    if (!Array.isArray(db.examPackages)) db.examPackages = [];
+  };
+
+  const countQuestionsUsingContext = (contextId) =>
+    db.questions.filter((q) => Number(q.context_id) === Number(contextId)).length;
+
+  const countExaminationsUsingQuestion = (questionId) => {
+    const qid = Number(questionId);
+    return db.examPackages.filter((pkg) => Array.isArray(pkg.question_ids) && pkg.question_ids.map(Number).includes(qid)).length;
+  };
+
+  const hydrateContextTopic = (topic) => ({
+    ...topic,
+    contexts_count: db.assessmentContexts.filter((c) => Number(c.topic_id) === Number(topic.id)).length,
   });
-  router.get('/assessment/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) => ok(res, db.questions.find((q) => q.id === Number(req.params.id)) || null, 'Question'));
-  router.post('/assessment/questions', auth.requireAuth, auth.requireAdmin, (req, res) => { const q = { id: nextId(db.questions), status: 'draft', points_rewarded: 0, created_by: req.user.id, created_at: new Date().toISOString(), ...req.body }; db.questions.unshift(q); return ok(res, q, 'Soal dibuat', 201); });
-  router.put('/assessment/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { const q = db.questions.find((x) => x.id === Number(req.params.id)); if (q) safePatch(q, req.body, { id: q.id }); return ok(res, q, 'Soal diperbarui'); });
-  router.delete('/assessment/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { const i = db.questions.findIndex((x) => x.id === Number(req.params.id)); if (i >= 0) db.questions.splice(i, 1); return ok(res, null, 'Soal dihapus'); });
-  router.post('/assessment/questions/:id/submit-review', auth.requireAuth, auth.requireAdmin, (req, res) => { const q = db.questions.find((x) => x.id === Number(req.params.id)); if (q) q.status = 'pending_review'; return ok(res, q, 'Diajukan untuk review'); });
-  router.post('/assessment/questions/:id/approve', auth.requireAuth, auth.requireAdmin, (req, res) => { const q = db.questions.find((x) => x.id === Number(req.params.id)); if (q) { q.status = 'approved'; q.points_rewarded = req.body?.points_rewarded ?? 10; } return ok(res, q, 'Soal disetujui'); });
-  router.post('/assessment/questions/:id/reject', auth.requireAuth, auth.requireAdmin, (req, res) => { const q = db.questions.find((x) => x.id === Number(req.params.id)); if (q) { q.status = 'rejected'; q.review_notes = req.body?.review_notes; } return ok(res, q, 'Soal ditolak'); });
+
+  const hydrateQuestionTag = (tag) => ({
+    ...tag,
+    questions_count: db.questions.filter((q) => Array.isArray(q.tag_ids) && q.tag_ids.map(Number).includes(Number(tag.id))).length,
+  });
+
+  const hydrateContext = (ctx) => {
+    const topic = ctx.topic_id
+      ? db.contextTopics.find((t) => Number(t.id) === Number(ctx.topic_id)) || null
+      : null;
+    return {
+      ...ctx,
+      topic_id: ctx.topic_id ? Number(ctx.topic_id) : null,
+      topic: topic ? { id: topic.id, name: topic.name, slug: topic.slug } : null,
+      content_format: ALLOWED_ASSESSMENT_FORMATS.has(ctx.content_format) ? ctx.content_format : 'markdown',
+      media_type: ALLOWED_CONTEXT_MEDIA_TYPES.has(ctx.media_type) ? ctx.media_type : 'text',
+      questions_count: countQuestionsUsingContext(ctx.id),
+    };
+  };
+
+  const hydrateQuestion = (q) => {
+    const context = q.context_id
+      ? db.assessmentContexts.find((c) => Number(c.id) === Number(q.context_id)) || null
+      : null;
+    const learningTopic = q.learning_topic_id
+      ? db.learningTopics.find((t) => Number(t.id) === Number(q.learning_topic_id)) || null
+      : null;
+    const tagIds = Array.isArray(q.tag_ids) ? q.tag_ids.map(Number).filter(Boolean) : [];
+    const tags = tagIds
+      .map((tid) => db.questionTags.find((t) => Number(t.id) === tid))
+      .filter(Boolean)
+      .map((t) => ({ id: t.id, name: t.name, slug: t.slug }));
+    const reviewer = q.reviewed_by
+      ? db.users.find((u) => Number(u.id) === Number(q.reviewed_by)) || null
+      : null;
+    const author = q.created_by
+      ? db.users.find((u) => Number(u.id) === Number(q.created_by)) || null
+      : null;
+    const normalizedType = normalizeQuestionType(q.type);
+    const normalizedStatus = normalizeQuestionStatus(q.status);
+
+    return {
+      ...q,
+      type: normalizedType,
+      status: normalizedStatus,
+      difficulty: ALLOWED_DIFFICULTIES.has(q.difficulty) ? q.difficulty : 'medium',
+      estimated_seconds: Math.max(5, Number(q.estimated_seconds || 60)),
+      score_weight: Number(q.score_weight ?? 1),
+      points_rewarded: Number(q.points_rewarded ?? 0),
+      context_id: context ? context.id : null,
+      // Dynamic link: expose body_content & media only (NO context title in Question Bank display)
+      context_body: context ? context.body_content : null,
+      context_format: context ? (context.content_format || 'markdown') : null,
+      context_media_url: context ? (context.media_url || null) : null,
+      context_media_type: context ? (context.media_type || 'text') : null,
+      learning_topic_id: learningTopic ? learningTopic.id : null,
+      learning_topic: learningTopic ? { id: learningTopic.id, name: learningTopic.name, group: learningTopic.group || null } : null,
+      tag_ids: tags.map((t) => t.id),
+      tags,
+      total_examination: countExaminationsUsingQuestion(q.id),
+      reviewer: reviewer ? { id: reviewer.id, name: reviewer.name, email: reviewer.email } : null,
+      author: author ? { id: author.id, name: author.name } : null,
+    };
+  };
+
+  const deriveLegacyQuestionFields = (type, payload, answerKey) => {
+    const legacy = { options: null, correct_answer: null };
+    if (type === 'single_choice' || type === 'mcma') {
+      const opts = Array.isArray(payload?.options) ? payload.options : [];
+      const map = {};
+      opts.forEach((o) => {
+        if (o && o.key) map[String(o.key)] = String(o.text || '');
+      });
+      legacy.options = Object.keys(map).length > 0 ? map : null;
+      legacy.correct_answer = answerKey ?? null;
+    } else if (type === 'true_false') {
+      legacy.options = { TRUE: 'Benar', FALSE: 'Salah' };
+      legacy.correct_answer = answerKey?.value || (answerKey?.map ? Object.values(answerKey.map)[0] : 'TRUE');
+    } else if (type === 'short_answer') {
+      legacy.correct_answer = Array.isArray(answerKey?.accepted) ? answerKey.accepted[0] || '' : '';
+    } else if (type === 'matching' && payload?.mode === 'matching' && Array.isArray(payload?.left)) {
+      const map = {};
+      payload.left.forEach((l, idx) => {
+        const rightId = answerKey?.pairs?.[l.id];
+        const r = (payload.right || []).find((x) => x.id === rightId);
+        map[String.fromCharCode(65 + idx)] = `${l.text} -> ${r ? r.text : '-'}`;
+      });
+      legacy.options = map;
+      legacy.correct_answer = 'A';
+    }
+    return legacy;
+  };
+
+  // Context Topics CRUD (separate from Question Tags)
+  router.get('/assessment/context-topics', auth.requireAuth, auth.requireAdmin, (_req, res) => {
+    ensureAssessmentCollections();
+    const list = db.contextTopics.map(hydrateContextTopic).sort((a, b) => a.name.localeCompare(b.name, 'id'));
+    return ok(res, list, 'Topic Context berhasil dimuat');
+  });
+
+  router.post('/assessment/context-topics', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const name = String(req.body?.name || '').trim().slice(0, 80);
+    if (!name) return fail(res, 'Nama Topic Context wajib diisi.', 422);
+    const slug = slugify(name);
+    if (db.contextTopics.some((t) => t.slug === slug || t.name.toLowerCase() === name.toLowerCase())) {
+      return fail(res, 'Topic Context dengan nama tersebut sudah ada.', 409);
+    }
+    const now = new Date().toISOString();
+    const topic = { id: nextId(db.contextTopics), name, slug, created_at: now, updated_at: now };
+    db.contextTopics.push(topic);
+    return ok(res, hydrateContextTopic(topic), 'Topic Context berhasil ditambahkan', 201);
+  });
+
+  router.put('/assessment/context-topics/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const topic = db.contextTopics.find((t) => Number(t.id) === Number(req.params.id));
+    if (!topic) return fail(res, 'Topic Context tidak ditemukan.', 404);
+    const name = String(req.body?.name || '').trim().slice(0, 80);
+    if (!name) return fail(res, 'Nama Topic Context wajib diisi.', 422);
+    const slug = slugify(name);
+    if (db.contextTopics.some((t) => t.id !== topic.id && (t.slug === slug || t.name.toLowerCase() === name.toLowerCase()))) {
+      return fail(res, 'Nama Topic Context sudah digunakan.', 409);
+    }
+    topic.name = name;
+    topic.slug = slug;
+    topic.updated_at = new Date().toISOString();
+    return ok(res, hydrateContextTopic(topic), 'Topic Context berhasil diperbarui');
+  });
+
+  router.delete('/assessment/context-topics/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const idx = db.contextTopics.findIndex((t) => Number(t.id) === Number(req.params.id));
+    if (idx < 0) return fail(res, 'Topic Context tidak ditemukan.', 404);
+    const topic = db.contextTopics[idx];
+    const usedCount = db.assessmentContexts.filter((c) => Number(c.topic_id) === Number(topic.id)).length;
+    if (usedCount > 0) {
+      return fail(res, `Topic "${topic.name}" tidak dapat dihapus karena masih digunakan oleh ${usedCount} Context.`, 409);
+    }
+    db.contextTopics.splice(idx, 1);
+    return ok(res, null, 'Topic Context berhasil dihapus');
+  });
+
+  // Context Bank CRUD
+  router.get('/assessment/contexts', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const allHydrated = db.assessmentContexts.map(hydrateContext);
+    const stats = {
+      total_contexts: allHydrated.length,
+      unlinked_contexts: allHydrated.filter((c) => c.questions_count === 0).length,
+      total_topics: db.contextTopics.length,
+    };
+
+    let list = [...allHydrated];
+    if (req.query.topic_id && req.query.topic_id !== 'all') {
+      list = list.filter((c) => Number(c.topic_id) === Number(req.query.topic_id));
+    }
+    if (req.query.media_type && req.query.media_type !== 'all') {
+      list = list.filter((c) => c.media_type === String(req.query.media_type));
+    }
+    if (req.query.relation === 'linked') {
+      list = list.filter((c) => c.questions_count > 0);
+    } else if (req.query.relation === 'unlinked') {
+      list = list.filter((c) => c.questions_count === 0);
+    }
+    if (req.query.search) {
+      const s = String(req.query.search).trim().toLowerCase();
+      list = list.filter((c) =>
+        String(c.title || '').toLowerCase().includes(s)
+        || String(c.body_content || '').toLowerCase().includes(s)
+        || String(c.topic?.name || '').toLowerCase().includes(s)
+      );
+    }
+
+    list.sort((a, b) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')));
+
+    const wantsAll = String(req.query.all || '') === '1' || String(req.query.per_page || '').toLowerCase() === 'all';
+    if (wantsAll) {
+      return ok(res, list, 'Contexts retrieved', 200, {
+        stats,
+        meta: { current_page: 1, last_page: 1, per_page: list.length || 1, total: list.length },
+      });
+    }
+    const { items, meta } = paginate(list, req.query.page || 1, req.query.per_page || req.query.limit || 12);
+    return ok(res, items, 'Contexts retrieved', 200, { stats, meta });
+  });
+
+  router.get('/assessment/contexts/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const ctx = db.assessmentContexts.find((c) => Number(c.id) === Number(req.params.id));
+    if (!ctx) return fail(res, 'Context tidak ditemukan.', 404);
+    const linkedQuestions = db.questions
+      .filter((q) => Number(q.context_id) === Number(ctx.id))
+      .map(hydrateQuestion);
+    return ok(res, { ...hydrateContext(ctx), questions: linkedQuestions }, 'Detail Context berhasil dimuat');
+  });
+
+  router.post('/assessment/contexts', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const title = String(req.body?.title || '').trim().slice(0, 200);
+    const bodyContent = sanitizeCmsContent(req.body?.body_content || '');
+    if (!title) return fail(res, 'Judul Context wajib diisi.', 422);
+    if (!bodyContent.trim()) return fail(res, 'Isi teks wacana wajib diisi.', 422);
+    const rawTopicId = req.body?.topic_id ? Number(req.body.topic_id) : null;
+    if (rawTopicId && !db.contextTopics.some((t) => Number(t.id) === rawTopicId)) {
+      return fail(res, 'Topic Context tidak valid.', 422);
+    }
+    const mediaType = ALLOWED_CONTEXT_MEDIA_TYPES.has(req.body?.media_type) ? req.body.media_type : 'text';
+    const contentFormat = ALLOWED_ASSESSMENT_FORMATS.has(req.body?.content_format) ? req.body.content_format : 'markdown';
+    const mediaUrl = req.body?.media_url ? sanitizeSafeUrl(req.body.media_url) : null;
+    if (req.body?.media_url && !mediaUrl) return fail(res, 'URL Media tidak valid (gunakan path / atau http/https).', 422);
+    const now = new Date().toISOString();
+    const c = {
+      id: nextId(db.assessmentContexts),
+      topic_id: rawTopicId,
+      title,
+      body_content: bodyContent,
+      content_format: contentFormat,
+      media_url: mediaUrl,
+      media_type: mediaType,
+      created_by: req.user.id,
+      updated_by: req.user.id,
+      created_at: now,
+      updated_at: now,
+    };
+    db.assessmentContexts.unshift(c);
+    return ok(res, hydrateContext(c), 'Context berhasil dibuat', 201);
+  });
+
+  router.put('/assessment/contexts/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const c = db.assessmentContexts.find((x) => Number(x.id) === Number(req.params.id));
+    if (!c) return fail(res, 'Context tidak ditemukan.', 404);
+    if (req.body?.title !== undefined) {
+      const title = String(req.body.title || '').trim().slice(0, 200);
+      if (!title) return fail(res, 'Judul Context wajib diisi.', 422);
+      c.title = title;
+    }
+    if (req.body?.body_content !== undefined) {
+      const bodyContent = sanitizeCmsContent(req.body.body_content || '');
+      if (!bodyContent.trim()) return fail(res, 'Isi teks wacana wajib diisi.', 422);
+      c.body_content = bodyContent;
+    }
+    if (req.body?.topic_id !== undefined) {
+      const rawTopicId = req.body.topic_id ? Number(req.body.topic_id) : null;
+      if (rawTopicId && !db.contextTopics.some((t) => Number(t.id) === rawTopicId)) {
+        return fail(res, 'Topic Context tidak valid.', 422);
+      }
+      c.topic_id = rawTopicId;
+    }
+    if (req.body?.media_type !== undefined) {
+      c.media_type = ALLOWED_CONTEXT_MEDIA_TYPES.has(req.body.media_type) ? req.body.media_type : 'text';
+    }
+    if (req.body?.content_format !== undefined) {
+      c.content_format = ALLOWED_ASSESSMENT_FORMATS.has(req.body.content_format) ? req.body.content_format : 'markdown';
+    }
+    if (req.body?.media_url !== undefined) {
+      if (!String(req.body.media_url || '').trim()) {
+        c.media_url = null;
+      } else {
+        const safe = sanitizeSafeUrl(req.body.media_url);
+        if (!safe) return fail(res, 'URL Media tidak valid (gunakan path / atau http/https).', 422);
+        c.media_url = safe;
+      }
+    }
+    c.updated_by = req.user.id;
+    c.updated_at = new Date().toISOString();
+    return ok(res, hydrateContext(c), 'Context berhasil diperbarui');
+  });
+
+  router.delete('/assessment/contexts/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const id = Number(req.params.id);
+    const i = db.assessmentContexts.findIndex((x) => Number(x.id) === id);
+    if (i < 0) return fail(res, 'Context tidak ditemukan.', 404);
+    let detachedCount = 0;
+    db.questions.forEach((q) => {
+      if (Number(q.context_id) === id) {
+        q.context_id = null;
+        detachedCount += 1;
+      }
+    });
+    db.assessmentContexts.splice(i, 1);
+    return ok(res, { detached_questions: detachedCount }, detachedCount > 0 ? `Context dihapus & dilepas dari ${detachedCount} soal.` : 'Context berhasil dihapus');
+  });
+
+  // Question Tags CRUD (separate from Context Topics)
+  router.get('/assessment/question-tags', auth.requireAuth, auth.requireAdmin, (_req, res) => {
+    ensureAssessmentCollections();
+    const list = db.questionTags.map(hydrateQuestionTag).sort((a, b) => a.name.localeCompare(b.name, 'id'));
+    return ok(res, list, 'Tag Question berhasil dimuat');
+  });
+
+  router.post('/assessment/question-tags', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const name = String(req.body?.name || '').trim().slice(0, 80);
+    if (!name) return fail(res, 'Nama Tag Question wajib diisi.', 422);
+    const slug = slugify(name);
+    if (db.questionTags.some((t) => t.slug === slug || t.name.toLowerCase() === name.toLowerCase())) {
+      return fail(res, 'Tag Question dengan nama tersebut sudah ada.', 409);
+    }
+    const now = new Date().toISOString();
+    const tag = { id: nextId(db.questionTags), name, slug, created_at: now, updated_at: now };
+    db.questionTags.push(tag);
+    return ok(res, hydrateQuestionTag(tag), 'Tag Question berhasil ditambahkan', 201);
+  });
+
+  router.put('/assessment/question-tags/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const tag = db.questionTags.find((t) => Number(t.id) === Number(req.params.id));
+    if (!tag) return fail(res, 'Tag Question tidak ditemukan.', 404);
+    const name = String(req.body?.name || '').trim().slice(0, 80);
+    if (!name) return fail(res, 'Nama Tag Question wajib diisi.', 422);
+    const slug = slugify(name);
+    if (db.questionTags.some((t) => t.id !== tag.id && (t.slug === slug || t.name.toLowerCase() === name.toLowerCase()))) {
+      return fail(res, 'Nama Tag Question sudah digunakan.', 409);
+    }
+    tag.name = name;
+    tag.slug = slug;
+    tag.updated_at = new Date().toISOString();
+    return ok(res, hydrateQuestionTag(tag), 'Tag Question berhasil diperbarui');
+  });
+
+  router.delete('/assessment/question-tags/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const idx = db.questionTags.findIndex((t) => Number(t.id) === Number(req.params.id));
+    if (idx < 0) return fail(res, 'Tag Question tidak ditemukan.', 404);
+    const tag = db.questionTags[idx];
+    const usedCount = db.questions.filter((q) => Array.isArray(q.tag_ids) && q.tag_ids.map(Number).includes(Number(tag.id))).length;
+    if (usedCount > 0) {
+      return fail(res, `Tag "${tag.name}" tidak dapat dihapus karena masih digunakan oleh ${usedCount} soal.`, 409);
+    }
+    db.questionTags.splice(idx, 1);
+    return ok(res, null, 'Tag Question berhasil dihapus');
+  });
+
+  // Question Bank CRUD + Mentor Review & Points
+  router.get('/assessment/questions', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const allHydrated = db.questions.map(hydrateQuestion);
+    const byType = ALLOWED_QUESTION_TYPES.reduce((acc, t) => {
+      acc[t] = 0;
+      return acc;
+    }, {});
+    allHydrated.forEach((q) => {
+      byType[q.type] = (byType[q.type] || 0) + 1;
+    });
+    const stats = {
+      total_questions: allHydrated.length,
+      total_tags: db.questionTags.length,
+      pending_review: allHydrated.filter((q) => q.status === 'pending_review').length,
+      by_type: byType,
+    };
+
+    let list = [...allHydrated];
+    if (req.query.type && req.query.type !== 'all') {
+      const targetType = normalizeQuestionType(req.query.type);
+      list = list.filter((q) => q.type === targetType);
+    }
+    if (req.query.difficulty && req.query.difficulty !== 'all') {
+      list = list.filter((q) => q.difficulty === String(req.query.difficulty));
+    }
+    if (req.query.status && req.query.status !== 'all') {
+      const targetStatus = normalizeQuestionStatus(req.query.status);
+      list = list.filter((q) => q.status === targetStatus);
+    }
+    if (req.query.context_id && req.query.context_id !== 'all') {
+      if (req.query.context_id === 'none') {
+        list = list.filter((q) => !q.context_id);
+      } else {
+        list = list.filter((q) => Number(q.context_id) === Number(req.query.context_id));
+      }
+    }
+    if (req.query.learning_topic_id && req.query.learning_topic_id !== 'all') {
+      list = list.filter((q) => Number(q.learning_topic_id) === Number(req.query.learning_topic_id));
+    }
+    if (req.query.tag_id && req.query.tag_id !== 'all') {
+      const targetTagId = Number(req.query.tag_id);
+      list = list.filter((q) => Array.isArray(q.tag_ids) && q.tag_ids.includes(targetTagId));
+    }
+    if (req.query.search) {
+      const s = String(req.query.search).trim().toLowerCase();
+      list = list.filter((q) =>
+        String(q.stem || '').toLowerCase().includes(s)
+        || String(q.context_body || '').toLowerCase().includes(s)
+        || String(q.learning_topic?.name || '').toLowerCase().includes(s)
+        || (q.tags || []).some((t) => t.name.toLowerCase().includes(s))
+      );
+    }
+
+    list.sort((a, b) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')));
+    const { items, meta } = paginate(list, req.query.page || 1, req.query.per_page || req.query.limit || 10);
+    return ok(res, items, 'Questions retrieved', 200, { stats, meta });
+  });
+
+  router.get('/assessment/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const q = db.questions.find((x) => Number(x.id) === Number(req.params.id));
+    if (!q) return fail(res, 'Soal tidak ditemukan.', 404);
+    return ok(res, hydrateQuestion(q), 'Detail soal berhasil dimuat');
+  });
+
+  router.post('/assessment/questions', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const body = req.body || {};
+    const stem = sanitizeCmsContent(body.stem || '');
+    if (!stem.trim()) return fail(res, 'Isi pertanyaan (Question) wajib diisi.', 422);
+    const type = normalizeQuestionType(body.type);
+    const difficulty = ALLOWED_DIFFICULTIES.has(body.difficulty) ? body.difficulty : 'medium';
+    const status = normalizeQuestionStatus(body.status || 'draft');
+    const contextId = body.context_id ? Number(body.context_id) : null;
+    if (contextId && !db.assessmentContexts.some((c) => Number(c.id) === contextId)) {
+      return fail(res, 'Context yang dipilih tidak ditemukan.', 422);
+    }
+    const learningTopicId = body.learning_topic_id ? Number(body.learning_topic_id) : null;
+    if (learningTopicId && !db.learningTopics.some((t) => Number(t.id) === learningTopicId)) {
+      return fail(res, 'Learning Topic tidak valid.', 422);
+    }
+    const validTagIds = Array.isArray(body.tag_ids)
+      ? Array.from(new Set(body.tag_ids.map(Number).filter((tid) => db.questionTags.some((t) => Number(t.id) === tid))))
+      : [];
+    const payload = body.payload && typeof body.payload === 'object' ? { ...body.payload } : {};
+    if (type === 'hotspot' && payload.mode === 'hotspot' && payload.image_url) {
+      const safeImg = sanitizeSafeUrl(payload.image_url);
+      if (!safeImg) return fail(res, 'URL gambar Hotspot tidak valid.', 422);
+      payload.image_url = safeImg;
+    }
+    const answerKey = body.answer_key !== undefined ? body.answer_key : null;
+    const legacy = deriveLegacyQuestionFields(type, payload, answerKey);
+    const now = new Date().toISOString();
+    const q = {
+      id: nextId(db.questions),
+      package_id: null,
+      context_id: contextId,
+      learning_topic_id: learningTopicId,
+      tag_ids: validTagIds,
+      type,
+      difficulty,
+      estimated_seconds: Math.max(5, Math.min(7200, Number(body.estimated_seconds || 60))),
+      stem,
+      stem_format: ALLOWED_ASSESSMENT_FORMATS.has(body.stem_format) ? body.stem_format : 'markdown',
+      payload,
+      answer_key: answerKey,
+      options: legacy.options,
+      correct_answer: legacy.correct_answer,
+      explanation: body.explanation ? sanitizeCmsContent(body.explanation) : '',
+      explanation_format: ALLOWED_ASSESSMENT_FORMATS.has(body.explanation_format) ? body.explanation_format : 'markdown',
+      score_weight: Math.max(0, Number(body.score_weight ?? 1)),
+      status,
+      review_notes: null,
+      reviewed_by: status === 'approved' ? req.user.id : null,
+      reviewed_at: status === 'approved' ? now : null,
+      points_rewarded: status === 'approved' ? Math.max(0, Number(body.points_rewarded ?? 0)) : 0,
+      created_by: req.user.id,
+      created_at: now,
+      updated_at: now,
+    };
+    db.questions.unshift(q);
+    return ok(res, hydrateQuestion(q), 'Soal berhasil dibuat', 201);
+  });
+
+  router.put('/assessment/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const q = db.questions.find((x) => Number(x.id) === Number(req.params.id));
+    if (!q) return fail(res, 'Soal tidak ditemukan.', 404);
+    const body = req.body || {};
+
+    if (body.stem !== undefined) {
+      const stem = sanitizeCmsContent(body.stem || '');
+      if (!stem.trim()) return fail(res, 'Isi pertanyaan (Question) wajib diisi.', 422);
+      q.stem = stem;
+    }
+    if (body.stem_format !== undefined) {
+      q.stem_format = ALLOWED_ASSESSMENT_FORMATS.has(body.stem_format) ? body.stem_format : 'markdown';
+    }
+    if (body.type !== undefined) q.type = normalizeQuestionType(body.type);
+    if (body.difficulty !== undefined) q.difficulty = ALLOWED_DIFFICULTIES.has(body.difficulty) ? body.difficulty : q.difficulty;
+    if (body.status !== undefined) q.status = normalizeQuestionStatus(body.status);
+    if (body.estimated_seconds !== undefined) q.estimated_seconds = Math.max(5, Math.min(7200, Number(body.estimated_seconds || 60)));
+    if (body.score_weight !== undefined) q.score_weight = Math.max(0, Number(body.score_weight ?? 1));
+    if (body.context_id !== undefined) {
+      const cid = body.context_id ? Number(body.context_id) : null;
+      if (cid && !db.assessmentContexts.some((c) => Number(c.id) === cid)) return fail(res, 'Context tidak ditemukan.', 422);
+      q.context_id = cid;
+    }
+    if (body.learning_topic_id !== undefined) {
+      const ltid = body.learning_topic_id ? Number(body.learning_topic_id) : null;
+      if (ltid && !db.learningTopics.some((t) => Number(t.id) === ltid)) return fail(res, 'Learning Topic tidak valid.', 422);
+      q.learning_topic_id = ltid;
+    }
+    if (Array.isArray(body.tag_ids)) {
+      q.tag_ids = Array.from(new Set(body.tag_ids.map(Number).filter((tid) => db.questionTags.some((t) => Number(t.id) === tid))));
+    }
+    if (body.payload !== undefined && typeof body.payload === 'object') {
+      const nextPayload = { ...body.payload };
+      if (q.type === 'hotspot' && nextPayload.mode === 'hotspot' && nextPayload.image_url) {
+        const safeImg = sanitizeSafeUrl(nextPayload.image_url);
+        if (!safeImg) return fail(res, 'URL gambar Hotspot tidak valid.', 422);
+        nextPayload.image_url = safeImg;
+      }
+      q.payload = nextPayload;
+    }
+    if (body.answer_key !== undefined) q.answer_key = body.answer_key;
+    if (body.explanation !== undefined) q.explanation = body.explanation ? sanitizeCmsContent(body.explanation) : '';
+    if (body.explanation_format !== undefined) {
+      q.explanation_format = ALLOWED_ASSESSMENT_FORMATS.has(body.explanation_format) ? body.explanation_format : 'markdown';
+    }
+    const legacy = deriveLegacyQuestionFields(q.type, q.payload, q.answer_key);
+    q.options = legacy.options;
+    q.correct_answer = legacy.correct_answer;
+    q.updated_at = new Date().toISOString();
+    return ok(res, hydrateQuestion(q), 'Soal berhasil diperbarui');
+  });
+
+  router.delete('/assessment/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    ensureAssessmentCollections();
+    const id = Number(req.params.id);
+    const i = db.questions.findIndex((x) => Number(x.id) === id);
+    if (i < 0) return fail(res, 'Soal tidak ditemukan.', 404);
+    db.questions.splice(i, 1);
+    db.examPackages.forEach((pkg) => {
+      if (Array.isArray(pkg.question_ids)) {
+        pkg.question_ids = pkg.question_ids.filter((qid) => Number(qid) !== id);
+      }
+    });
+    return ok(res, null, 'Soal berhasil dihapus');
+  });
+
+  router.post('/assessment/questions/:id/submit-review', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const q = db.questions.find((x) => Number(x.id) === Number(req.params.id));
+    if (!q) return fail(res, 'Soal tidak ditemukan.', 404);
+    q.status = 'pending_review';
+    q.updated_at = new Date().toISOString();
+    return ok(res, hydrateQuestion(q), 'Diajukan untuk review mentor');
+  });
+
+  router.post('/assessment/questions/:id/approve', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const q = db.questions.find((x) => Number(x.id) === Number(req.params.id));
+    if (!q) return fail(res, 'Soal tidak ditemukan.', 404);
+    q.status = 'approved';
+    q.points_rewarded = Math.max(0, Number(req.body?.points_rewarded ?? 10));
+    if (req.body?.review_notes !== undefined) q.review_notes = String(req.body.review_notes || '').trim() || null;
+    q.reviewed_by = req.user.id;
+    q.reviewed_at = new Date().toISOString();
+    q.updated_at = q.reviewed_at;
+    return ok(res, hydrateQuestion(q), 'Soal disetujui & poin mentor diberikan');
+  });
+
+  router.post('/assessment/questions/:id/reject', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const q = db.questions.find((x) => Number(x.id) === Number(req.params.id));
+    if (!q) return fail(res, 'Soal tidak ditemukan.', 404);
+    q.status = 'revision_needed';
+    q.review_notes = String(req.body?.review_notes || '').trim() || 'Perlu revisi.';
+    q.reviewed_by = req.user.id;
+    q.reviewed_at = new Date().toISOString();
+    q.updated_at = q.reviewed_at;
+    return ok(res, hydrateQuestion(q), 'Soal dikembalikan untuk revisi');
+  });
+
   router.post('/assessment/questions/bulk-review', auth.requireAuth, auth.requireAdmin, (req, res) => {
     const ids = Array.isArray(req.body?.question_ids) ? req.body.question_ids.map(Number) : [];
     const action = req.body?.action;
-    db.questions.forEach((q) => { if (ids.includes(q.id)) q.status = action === 'approve' ? 'approved' : 'rejected'; });
-    return ok(res, { updated: ids.length }, 'Bulk review selesai');
+    const now = new Date().toISOString();
+    const pts = Math.max(0, Number(req.body?.points_rewarded ?? 10));
+    const notes = String(req.body?.review_notes || '').trim();
+    let updated = 0;
+    db.questions.forEach((q) => {
+      if (!ids.includes(Number(q.id))) return;
+      updated += 1;
+      if (action === 'approve') {
+        q.status = 'approved';
+        q.points_rewarded = pts;
+        if (notes) q.review_notes = notes;
+      } else {
+        q.status = 'revision_needed';
+        q.review_notes = notes || 'Perlu revisi.';
+      }
+      q.reviewed_by = req.user.id;
+      q.reviewed_at = now;
+      q.updated_at = now;
+    });
+    return ok(res, { updated }, 'Bulk review selesai');
   });
 
-  router.get('/assessment/blueprints', auth.requireAuth, auth.requireAdmin, (_req, res) => ok(res, db.examPackages, 'Blueprints retrieved'));
-  router.get('/assessment/blueprints/:id', auth.requireAuth, auth.requireAdmin, (req, res) => ok(res, db.examPackages.find((p) => p.id === Number(req.params.id)) || null, 'Blueprint'));
-  router.post('/assessment/blueprints', auth.requireAuth, auth.requireAdmin, (req, res) => { const p = { id: nextId(db.examPackages), question_ids: [], created_at: new Date().toISOString(), ...req.body }; db.examPackages.unshift(p); return ok(res, p, 'Blueprint dibuat', 201); });
-  router.put('/assessment/blueprints/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { const p = db.examPackages.find((x) => x.id === Number(req.params.id)); if (p) safePatch(p, req.body, { id: p.id }); return ok(res, p, 'Blueprint diperbarui'); });
-  router.delete('/assessment/blueprints/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { const i = db.examPackages.findIndex((x) => x.id === Number(req.params.id)); if (i >= 0) db.examPackages.splice(i, 1); return ok(res, null, 'Blueprint dihapus'); });
+  // ---- Separate Assessment Tags (Component Tools > Assessment; distinct from Question Tags) ----
+  router.get('/assessment/tags', auth.requireAuth, auth.requireAdmin, (_req, res) => {
+    const list = (db.assessmentTags || []).map((t) => ({
+      ...t,
+      usage_count: (db.examPackages || []).filter((p) => Array.isArray(p.assessment_tag_ids) && p.assessment_tag_ids.includes(t.id)).length,
+    }));
+    return ok(res, list, 'Assessment tags retrieved');
+  });
+  router.post('/assessment/tags', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const name = String(req.body?.name || '').trim();
+    if (!name) return fail(res, 'Nama tag wajib diisi.', 422);
+    const tag = {
+      id: nextId(db.assessmentTags),
+      name,
+      slug: slugify(name),
+      color_token: String(req.body?.color_token || 'chart-3'),
+      created_at: new Date().toISOString(),
+    };
+    db.assessmentTags.push(tag);
+    return ok(res, { ...tag, usage_count: 0 }, 'Assessment tag dibuat', 201);
+  });
+  router.put('/assessment/tags/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const tag = (db.assessmentTags || []).find((t) => t.id === Number(req.params.id));
+    if (!tag) return fail(res, 'Tag tidak ditemukan', 404);
+    if (req.body?.name) {
+      tag.name = String(req.body.name).trim();
+      tag.slug = slugify(tag.name);
+    }
+    if (req.body?.color_token) tag.color_token = String(req.body.color_token);
+    return ok(res, tag, 'Assessment tag diperbarui');
+  });
+  router.delete('/assessment/tags/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    const used = (db.examPackages || []).some((p) => Array.isArray(p.assessment_tag_ids) && p.assessment_tag_ids.includes(id));
+    if (used) return fail(res, 'Tag sedang dipakai oleh paket Assessment.', 422);
+    const idx = (db.assessmentTags || []).findIndex((t) => t.id === id);
+    if (idx >= 0) db.assessmentTags.splice(idx, 1);
+    return ok(res, null, 'Assessment tag dihapus');
+  });
+
+  const hydrateBlueprint = (pkg) => {
+    if (!pkg) return null;
+    const topic = pkg.learning_topic_id
+      ? db.learningTopics.find((t) => Number(t.id) === Number(pkg.learning_topic_id)) || null
+      : null;
+    const tagIds = Array.isArray(pkg.assessment_tag_ids) ? pkg.assessment_tag_ids.map(Number) : [];
+    const assessment_tags = tagIds
+      .map((tid) => (db.assessmentTags || []).find((t) => Number(t.id) === tid))
+      .filter(Boolean);
+    const sections = (Array.isArray(pkg.sections) ? pkg.sections : []).map((s, idx) => {
+      const qIds = Array.isArray(s.question_ids) ? s.question_ids.map(Number) : [];
+      const cfgMap = new Map((Array.isArray(s.question_configs) ? s.question_configs : []).map((c) => [Number(c.question_id), c]));
+      const questionsHydrated = qIds
+        .map((qid) => {
+          const q = db.questions.find((x) => Number(x.id) === qid);
+          if (!q) return null;
+          const cfg = cfgMap.get(qid) || {};
+          return {
+            id: q.id,
+            stem: q.stem,
+            type: q.type || 'single_choice',
+            difficulty: q.difficulty || 'medium',
+            estimated_seconds: Number(q.estimated_seconds || 60),
+            context_id: q.context_id || null,
+            learning_topic_id: q.learning_topic_id || null,
+            tag_ids: Array.isArray(q.tag_ids) ? q.tag_ids : [],
+            custom_weight: cfg.custom_weight !== undefined ? Number(cfg.custom_weight) : Number(q.score_weight ?? 1),
+            option_scores: cfg.option_scores || q.option_scores || { A: 5, B: 4, C: 3, D: 2, E: 1 },
+            status: q.status || 'approved',
+          };
+        })
+        .filter(Boolean);
+      return {
+        ...s,
+        id: s.id ?? idx + 1,
+        question_ids: qIds,
+        questions_count: questionsHydrated.length,
+        questions: questionsHydrated,
+      };
+    });
+    return {
+      ...pkg,
+      learning_topic: topic ? { id: topic.id, name: topic.name } : null,
+      assessment_tag_ids: tagIds,
+      assessment_tags,
+      sections,
+    };
+  };
+
+  router.get('/assessment/blueprints', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const visual = String(req.query.visual_mode || '').trim().toLowerCase();
+    let list = db.examPackages.map(hydrateBlueprint);
+    if (visual && visual !== 'all') list = list.filter((p) => String(p.visual_mode || '').toLowerCase() === visual);
+    if (search) {
+      list = list.filter((p) =>
+        `${p.name || ''} ${p.code || ''} ${p.description || ''}`.toLowerCase().includes(search)
+      );
+    }
+    return ok(res, list, 'Blueprints retrieved');
+  });
+  router.get('/assessment/blueprints/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const pkg = db.examPackages.find((p) => p.id === Number(req.params.id));
+    return ok(res, hydrateBlueprint(pkg), 'Blueprint');
+  });
+  const syncBlueprintPayload = (target, body) => {
+    safePatch(target, body, { id: target.id });
+    if (Array.isArray(body?.sections)) {
+      target.sections = body.sections.map((s, idx) => {
+        const qIds = Array.isArray(s.question_ids)
+          ? s.question_ids.map(Number)
+          : Array.isArray(s.question_configs)
+            ? s.question_configs.map((c) => Number(c.question_id))
+            : [];
+        return {
+          ...s,
+          id: s.id ?? idx + 1,
+          sort_order: s.sort_order ?? idx + 1,
+          question_ids: qIds,
+          question_configs: Array.isArray(s.question_configs) ? s.question_configs : [],
+        };
+      });
+      target.question_ids = target.sections.flatMap((s) => s.question_ids);
+      const estSec = target.question_ids.reduce((sum, qid) => {
+        const q = db.questions.find((x) => Number(x.id) === qid);
+        return sum + Number(q?.estimated_seconds || 60);
+      }, 0);
+      target.calculated_estimate_seconds = estSec;
+      if (!target.duration_minutes && estSec > 0) target.duration_minutes = Math.ceil(estSec / 60);
+    }
+    target.negative_marking = Boolean(target.negative_marking_enabled ?? target.negative_marking);
+    target.negative_marking_enabled = target.negative_marking;
+    target.randomize = Boolean(target.randomize_question_order ?? target.randomize);
+  };
+  router.post('/assessment/blueprints', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const p = {
+      id: nextId(db.examPackages),
+      code: req.body?.code || `PKG-${nextId(db.examPackages)}`,
+      status: req.body?.status || 'draft',
+      question_ids: [],
+      sections: [],
+      assessment_tag_ids: [],
+      results_published_at: null,
+      created_at: new Date().toISOString(),
+    };
+    syncBlueprintPayload(p, req.body);
+    db.examPackages.unshift(p);
+    return ok(res, hydrateBlueprint(p), 'Blueprint dibuat', 201);
+  });
+  router.put('/assessment/blueprints/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const p = db.examPackages.find((x) => x.id === Number(req.params.id));
+    if (!p) return fail(res, 'Blueprint tidak ditemukan', 404);
+    syncBlueprintPayload(p, req.body);
+    return ok(res, hydrateBlueprint(p), 'Blueprint diperbarui');
+  });
+  router.delete('/assessment/blueprints/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const i = db.examPackages.findIndex((x) => x.id === Number(req.params.id));
+    if (i >= 0) db.examPackages.splice(i, 1);
+    return ok(res, null, 'Blueprint dihapus');
+  });
 
   // Live Proctoring
   router.get('/assessment/proctor/live', auth.requireAuth, auth.requireAdmin, (req, res) => {
@@ -3414,6 +5020,8 @@ export function createAdminRouter(db, auth, upload) {
       const u = db.users.find((x) => x.id === a.user_id);
       return {
         ...a,
+        tab_switch_count: Number(a.tab_switch_count ?? 0),
+        extra_time_seconds: Number(a.extra_time_seconds ?? 0),
         session: {
           package: pkg ? { id: pkg.id, name: pkg.name, visual_mode: pkg.visual_mode, duration_minutes: pkg.duration_minutes } : undefined,
           user: u ? { id: u.id, name: u.name, email: u.email } : undefined,
@@ -3427,50 +5035,139 @@ export function createAdminRouter(db, auth, upload) {
   router.get('/assessment/proctor/tokens/active', auth.requireAuth, auth.requireAdmin, (_req, res) => ok(res, db.proctorTokens, 'Active tokens'));
   router.post('/assessment/proctor/tokens/generate', auth.requireAuth, auth.requireAdmin, (req, res) => {
     const pkg = db.examPackages.find((p) => p.id === Number(req.body?.package_id));
-    const code = `ARK-${crypto.randomInt(1000, 9999)}`;
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = '';
+    for (let i = 0; i < 6; i++) code += chars[crypto.randomInt(0, chars.length)];
     const ttl = Number(req.body?.ttl_minutes) || 30;
-    const tok = { id: nextId(db.proctorTokens), package_id: pkg?.id || 1, session_id: req.body?.session_id || null, token_code: code, expires_at: new Date(Date.now() + ttl * 60000).toISOString(), package: pkg ? { id: pkg.id, name: pkg.name } : undefined };
+    const tok = {
+      id: nextId(db.proctorTokens),
+      package_id: pkg?.id || 1,
+      session_id: req.body?.session_id || null,
+      token_code: code,
+      ttl_minutes: ttl,
+      expires_at: new Date(Date.now() + ttl * 60000).toISOString(),
+      package: pkg ? { id: pkg.id, name: pkg.name } : undefined,
+    };
     db.proctorTokens.unshift(tok);
-    return ok(res, tok, 'Token ujian berhasil dibuat', 201);
+    return ok(res, tok, 'Token ujian 6 karakter berhasil dibuat', 201);
   });
   router.post('/assessment/proctor/attempts/:id/action', auth.requireAuth, auth.requireAdmin, (req, res) => {
     const a = db.examAttempts.find((x) => x.id === Number(req.params.id));
     if (!a) return fail(res, 'Attempt tidak ditemukan', 404);
     const action = req.body?.action;
     if (action === 'warn') a.proctor_status = 'warned';
-    else if (action === 'pause') a.proctor_status = 'paused';
-    else if (action === 'resume' || action === 'reset') a.proctor_status = 'active';
-    else if (action === 'disqualify') a.proctor_status = 'disqualified';
-    else if (action === 'force_submit') { a.proctor_status = 'completed'; a.submitted_at = new Date().toISOString(); a.score_total = a.score_total ?? 70; }
+    else if (action === 'pause') {
+      a.proctor_status = 'paused';
+      a.paused_at = new Date().toISOString();
+    } else if (action === 'resume' || action === 'reset') {
+      a.proctor_status = 'active';
+      a.paused_at = null;
+    } else if (action === 'extra_time') {
+      const addSec = Math.max(60, Number(req.body?.minutes || 10) * 60);
+      a.extra_time_seconds = Number(a.extra_time_seconds || 0) + addSec;
+    } else if (action === 'disqualify') a.proctor_status = 'disqualified';
+    else if (action === 'force_submit') {
+      a.proctor_status = 'completed';
+      a.submitted_at = new Date().toISOString();
+      a.score_total = a.final_score ?? a.score_total ?? 70;
+    }
     return ok(res, a, `Aksi ${action} diterapkan`);
   });
   router.get('/assessment/proctor/incidents', auth.requireAuth, auth.requireAdmin, (_req, res) => ok(res, db.proctorIncidents, 'Incidents retrieved'));
 
-  // Analysis & Results
+  // Analysis & Results (Real IRT 1PL/2PL/3PL & CTT Proportional Engine)
+  const computeAndPersistAnalysis = (pkgId) => {
+    const pkg = db.examPackages.find((p) => p.id === pkgId);
+    if (!pkg) return null;
+    const attempts = db.examAttempts.filter((a) => Number(a.package_id) === pkgId);
+    const analysis = runItemAnalysisEngine({
+      packageRecord: pkg,
+      attempts,
+      questions: db.questions,
+      droppedMap: db.droppedQuestions,
+    });
+    analysis.attempt_updates.forEach((upd) => {
+      const attempt = db.examAttempts.find((a) => a.id === upd.attempt_id);
+      if (attempt) {
+        attempt.raw_score = upd.raw_score;
+        attempt.theta_estimate = upd.theta_estimate;
+        attempt.final_score = upd.final_score;
+        attempt.score_total = upd.final_score;
+        attempt.passed = upd.passed;
+      }
+    });
+    db.itemAnalysisRuns[pkgId] = analysis;
+    return {
+      package: pkg,
+      summary: analysis.summary,
+      items: analysis.items,
+      attempt_updates: analysis.attempt_updates,
+      results_published_at: pkg.results_published_at || null,
+      calculated_at: analysis.calculated_at,
+    };
+  };
+
   router.get('/assessment/analysis/:packageId', auth.requireAuth, auth.requireAdmin, (req, res) => {
     const pkgId = Number(req.params.packageId);
     const pkg = db.examPackages.find((p) => p.id === pkgId);
-    const items = (pkg?.question_ids || []).map((qid, idx) => {
-      const q = db.questions.find((x) => x.id === qid);
-      return {
-        question_id: qid,
-        question_number: idx + 1,
-        stem: q?.stem || '',
-        difficulty_index: 0.45 + (idx % 4) * 0.1,
-        discrimination_index: 0.32 + (idx % 3) * 0.08,
-        correct_rate: 55 + (idx % 4) * 8,
-        is_dropped: Boolean(db.droppedQuestions[`${pkgId}:${qid}`]),
+    if (!pkg) return fail(res, 'Paket tidak ditemukan', 404);
+    const existing = db.itemAnalysisRuns[pkgId];
+    if (existing) {
+      return ok(res, {
+        package: pkg,
+        summary: existing.summary,
+        items: existing.items,
+        attempt_updates: existing.attempt_updates,
+        results_published_at: pkg.results_published_at || null,
+        calculated_at: existing.calculated_at,
+      }, 'Item analysis retrieved');
+    }
+    const fresh = computeAndPersistAnalysis(pkgId);
+    return ok(res, fresh, 'Item analysis calculated');
+  });
+  router.post('/assessment/analysis/:packageId/calculate', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const pkgId = Number(req.params.packageId);
+    const pkg = db.examPackages.find((p) => p.id === pkgId);
+    if (!pkg) return fail(res, 'Paket tidak ditemukan', 404);
+    if (req.body?.engine || req.body?.model || req.body?.output_scale) {
+      pkg.irt_config = {
+        engine: req.body.engine || pkg.irt_config?.engine || 'irt',
+        model: req.body.model || pkg.irt_config?.model || '2pl',
+        output_scale: req.body.output_scale || pkg.irt_config?.output_scale || '0_100',
       };
-    });
-    return ok(res, { package: pkg, items, calculated_at: new Date().toISOString() }, 'Item analysis retrieved');
+    }
+    const result = computeAndPersistAnalysis(pkgId);
+    return ok(res, result, 'Engine kalkulasi IRT/CTT selesai diproses & skor diperbarui');
   });
-  router.post('/assessment/analysis/:packageId/calculate', auth.requireAuth, auth.requireAdmin, (_req, res) => ok(res, { recalculated: true }, 'Analisis butir soal diperbarui'));
   router.post('/assessment/analysis/:packageId/drop-question', auth.requireAuth, auth.requireAdmin, (req, res) => {
-    db.droppedQuestions[`${req.params.packageId}:${req.body?.question_id}`] = true;
-    return ok(res, { dropped: true }, 'Butir soal dianulir');
+    const pkgId = Number(req.params.packageId);
+    const qId = Number(req.body?.question_id);
+    if (!qId) return fail(res, 'question_id wajib diisi', 422);
+    db.droppedQuestions[`${pkgId}:${qId}`] = {
+      policy: (req.body?.policy || req.body?.drop_policy) === 'bonus_credit' ? 'bonus_credit' : 'exclude',
+      reason: String(req.body?.reason || 'Anulir butir soal tidak fit').trim(),
+      dropped_at: new Date().toISOString(),
+    };
+    const recalculated = computeAndPersistAnalysis(pkgId);
+    return ok(res, recalculated, 'Butir soal dianulir & skor dihitung ulang');
   });
+  router.post('/assessment/analysis/:packageId/publish', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    const pkgId = Number(req.params.packageId);
+    const pkg = db.examPackages.find((p) => p.id === pkgId);
+    if (!pkg) return fail(res, 'Paket tidak ditemukan', 404);
+    const now = new Date().toISOString();
+    pkg.results_published_at = now;
+    db.examAttempts
+      .filter((a) => Number(a.package_id) === pkgId && a.submitted_at)
+      .forEach((a) => {
+        a.is_published = true;
+      });
+    return ok(res, { published_at: now }, 'Hasil ujian resmi berhasil dipublikasikan ke portal siswa');
+  });
+
   router.get('/assessment/results/:packageId', auth.requireAuth, auth.requireAdmin, (req, res) => {
     const pkgId = Number(req.params.packageId);
+    const pkg = db.examPackages.find((p) => p.id === pkgId);
     const rows = db.examAttempts
       .filter((a) => a.package_id === pkgId)
       .map((a) => {
@@ -3480,8 +5177,13 @@ export function createAdminRouter(db, auth, upload) {
           user_id: a.user_id,
           student_name: u?.name || 'Siswa',
           student_email: u?.email || '',
-          score_total: a.score_total ?? 0,
-          passed: a.passed,
+          raw_score: a.raw_score ?? 0,
+          final_score: a.final_score ?? a.score_total ?? 0,
+          theta_estimate: a.theta_estimate ?? null,
+          score_total: a.final_score ?? a.score_total ?? 0,
+          passed: Boolean(a.passed),
+          is_published: Boolean(a.is_published || pkg?.results_published_at),
+          tab_switch_count: Number(a.tab_switch_count ?? 0),
           proctor_status: a.proctor_status,
           submitted_at: a.submitted_at,
         };
@@ -3490,12 +5192,23 @@ export function createAdminRouter(db, auth, upload) {
   });
   router.get('/assessment/results/:packageId/export-csv', auth.optionalAuth, (req, res) => {
     const pkgId = Number(req.params.packageId);
-    const header = ['Attempt ID', 'Nama Siswa', 'Email', 'Skor', 'Status', 'Waktu Submit'].map(csvCell).join(',');
+    const header = ['Attempt ID', 'Nama Siswa', 'Email', 'Raw Score', 'Final Score', 'Theta', 'Lulus', 'Tab Switch', 'Status', 'Waktu Submit'].map(csvCell).join(',');
     const lines = db.examAttempts
       .filter((a) => a.package_id === pkgId)
       .map((a) => {
         const u = db.users.find((x) => x.id === a.user_id);
-        return [a.id, u?.name || 'Siswa', u?.email || '', a.score_total ?? 0, a.proctor_status, a.submitted_at || '-'].map(csvCell).join(',');
+        return [
+          a.id,
+          u?.name || 'Siswa',
+          u?.email || '',
+          a.raw_score ?? 0,
+          a.final_score ?? a.score_total ?? 0,
+          a.theta_estimate ?? '-',
+          a.passed ? 'PASS' : 'FAIL',
+          a.tab_switch_count ?? 0,
+          a.proctor_status,
+          a.submitted_at || '-',
+        ].map(csvCell).join(',');
       });
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="hasil-asesmen-${pkgId}.csv"`);

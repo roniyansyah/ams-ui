@@ -1,1248 +1,1262 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-  HelpCircle,
-  Plus,
-  Search,
-  Clock,
-  Radio,
-  CheckCircle2,
-  Edit2,
-  Trash2,
-  Archive,
-  RotateCcw,
-  Sparkles,
-  FileText,
-  Tag,
-  SlidersHorizontal,
   Award,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCheck,
+  Edit2,
+  Eye,
+  LayoutGrid,
+  List,
+  Loader2,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Send,
+  SlidersHorizontal,
+  Tag,
+  Trash2,
+  X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
+import { Card } from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogFooter,
 } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { apiService } from '@/lib/api';
+import { getErrorMessage } from '@/lib/get-error-message';
+import { cn } from '@/lib/utils';
+import { alertActions } from '@/store/useAlertStore';
+import { QuestionInteractivePreview } from '../AssessmentShared/QuestionInteractivePreview';
+import { TaxonomyManagerDialog } from '../AssessmentShared/TaxonomyManagerDialog';
+import {
+  type AssessmentContextRecord,
+  type AssessmentQuestionRecord,
+  DIFFICULTY_META,
+  type LearningTopicOption,
+  QUESTION_TYPES,
+  QUESTION_TYPE_MAP,
+  type QuestionTypeKey,
+  STATUS_META,
+  type TaxonomyItem,
+  formatEstimateTime,
+  stripMarkupPreview,
+} from '../AssessmentShared/types';
+import { QuestionWizard } from './QuestionWizard';
 
-export interface QuestionItem {
-  id: number;
-  bank_id: number;
-  bank?: { id: number; name: string } | null;
-  context_id?: number | null;
-  context?: { id: number; title: string; media_type?: string | null } | null;
-  stem: string;
-  type: string;
-  options?: Array<{ key: string; text: string; score?: number }> | null;
-  answer_key?: any;
-  difficulty: 'easy' |'medium' |'hard' |'hots';
-  estimated_seconds: number;
-  tags?: string[] | null;
-  score_weight: string | number;
-  explanation?: string | null;
-  status: 'draft' |'under_review' |'approved' |'revision_needed';
-  review_notes?: string | null;
-  reviewed_by?: number | null;
-  reviewed_at?: string | null;
-  points_rewarded?: number | null;
-  reviewer?: { id: number; name: string; email: string } | null;
-  created_at: string;
-  updated_at: string;
+interface QuestionStats {
+  total_questions: number;
+  total_tags: number;
+  pending_review: number;
+  by_type: Record<QuestionTypeKey, number>;
 }
 
-interface QuestionBankOption {
-  id: number;
-  name: string;
-  level: string;
-  subject: string;
-  row_status: number;
+interface QuestionBankViewProps {
+  data?: {
+    action?: 'create' | 'filter_tag';
+    prefillContextId?: number;
+    filterTagId?: number;
+    filterTagName?: string;
+    nonce?: number;
+  };
 }
 
-const CREATE_BANK_OPTION = 'create-question-bank';
+const PAGE_SIZES = [10, 20, 30];
 
-export default function AssessmentQuestionsView() {
-  const [questions, setQuestions] = useState<QuestionItem[]>([]);
-  const [contexts, setContexts] = useState<Array<{ id: number; title: string }>>([]);
-  const [banks, setBanks] = useState<QuestionBankOption[]>([]);
-  const [managedBanks, setManagedBanks] = useState<QuestionBankOption[]>([]);
+export default function AssessmentQuestionsView({ data }: QuestionBankViewProps) {
+  const [questions, setQuestions] = useState<AssessmentQuestionRecord[]>([]);
+  const [contexts, setContexts] = useState<AssessmentContextRecord[]>([]);
+  const [learningTopics, setLearningTopics] = useState<LearningTopicOption[]>([]);
+  const [questionTags, setQuestionTags] = useState<TaxonomyItem[]>([]);
+  const [stats, setStats] = useState<QuestionStats>({
+    total_questions: 0,
+    total_tags: 0,
+    pending_review: 0,
+    by_type: {
+      single_choice: 0,
+      mcma: 0,
+      true_false: 0,
+      short_answer: 0,
+      matching: 0,
+      hotspot: 0,
+      essay: 0,
+    },
+  });
+
   const [isLoading, setIsLoading] = useState(true);
-  const [isBanksLoading, setIsBanksLoading] = useState(true);
-  const [isManagingBanksLoading, setIsManagingBanksLoading] = useState(false);
-  const [bankLoadError, setBankLoadError] = useState('');
-  const [bankManagerError, setBankManagerError] = useState('');
-  const [isBankManagerOpen, setIsBankManagerOpen] = useState(false);
-  const [isBankModalOpen, setIsBankModalOpen] = useState(false);
-  const [editingBankId, setEditingBankId] = useState<number | null>(null);
-  const [bankName, setBankName] = useState('');
-  const [bankLevel, setBankLevel] = useState('umum');
-  const [bankSubject, setBankSubject] = useState('');
-  const [bankFormError, setBankFormError] = useState('');
-  const [isCreatingBank, setIsCreatingBank] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  // Filters
+  // Modes
+  const [mode, setMode] = useState<'list' | 'wizard'>('list');
+  const [editingQuestion, setEditingQuestion] = useState<AssessmentQuestionRecord | null>(null);
+  const [prefillContextId, setPrefillContextId] = useState<number | null>(null);
+  const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
+
+  // Filters & Pagination
   const [search, setSearch] = useState('');
-  const [selectedDifficulty, setSelectedDifficulty] = useState<string>('all');
-  const [selectedType, setSelectedType] = useState<string>('all');
-  const [selectedContextId, setSelectedContextId] = useState<string>('all');
-  const [selectedStatus, setSelectedStatus] = useState<string>('all');
+  const [searchDraft, setSearchDraft] = useState('');
+  const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [difficultyFilter, setDifficultyFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [contextFilter, setContextFilter] = useState<string>('all');
+  const [learningTopicFilter, setLearningTopicFilter] = useState<string>('all');
+  const [tagFilter, setTagFilter] = useState<string>('all');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(10);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalItems, setTotalItems] = useState(0);
 
-  // Modal State
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [stem, setStem] = useState('');
-  const [bankId, setBankId] = useState<number | ''>('');
-  const [contextId, setContextId] = useState<number |''>('');
-  const [type, setType] = useState('single');
-  const [difficulty, setDifficulty] = useState<'easy' |'medium' |'hard' |'hots'>('medium');
-  const [estimatedSeconds, setEstimatedSeconds] = useState(60);
-  const [scoreWeight, setScoreWeight] = useState(1);
-  const [explanation, setExplanation] = useState('');
-  const [status, setStatus] = useState<'draft' |'under_review' |'approved'>('draft');
+  // Floating panel
+  const [panelOpen, setPanelOpen] = useState(false);
 
-  // Review Modal State
-  const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
-  const [selectedReviewQuestion, setSelectedReviewQuestion] = useState<QuestionItem | null>(null);
-  const [reviewAction, setReviewAction] = useState<'approve' |'reject'>('approve');
-  const [reviewPoints, setReviewPoints] = useState(10);
+  // Selection for Bulk Review
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+
+  // Dialogs
+  const [isTagModalOpen, setIsTagModalOpen] = useState(false);
+  const [detailTarget, setDetailTarget] = useState<AssessmentQuestionRecord | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AssessmentQuestionRecord | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  // Single Review & Mentor Points Modal
+  const [reviewTarget, setReviewTarget] = useState<AssessmentQuestionRecord | null>(null);
+  const [reviewAction, setReviewAction] = useState<'approve' | 'reject'>('approve');
+  const [reviewPoints, setReviewPoints] = useState<number>(10);
   const [reviewNotes, setReviewNotes] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
-  // Options state
-  const [options, setOptions] = useState([
-    { key: 'A', text: '', score: 0 },
-    { key: 'B', text: '', score: 0 },
-    { key: 'C', text: '', score: 0 },
-    { key: 'D', text: '', score: 0 },
-    { key: 'E', text: '', score: 0 },
-  ]);
-  const [correctKey, setCorrectKey] = useState('A');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [formError, setFormError] = useState('');
+  // Bulk Review Modal
+  const [isBulkReviewOpen, setIsBulkReviewOpen] = useState(false);
+  const [bulkAction, setBulkAction] = useState<'approve' | 'reject'>('approve');
+  const [bulkPoints, setBulkPoints] = useState<number>(10);
+  const [bulkNotes, setBulkNotes] = useState('');
 
-  const fetchQuestions = async () => {
+  const loadReferenceData = useCallback(async () => {
+    try {
+      const [ctxRes, ltRes, tagRes] = await Promise.all([
+        apiService.assessment.getContexts({ all: 1 }),
+        apiService.learning.topics.list().catch(() => ({ data: [] })),
+        apiService.assessment.getQuestionTags(),
+      ]);
+      setContexts(Array.isArray(ctxRes?.data) ? ctxRes.data : []);
+      setLearningTopics(Array.isArray(ltRes?.data) ? ltRes.data : []);
+      setQuestionTags(Array.isArray(tagRes?.data) ? tagRes.data : []);
+    } catch {
+      // keep existing state on transient error
+    }
+  }, []);
+
+  const loadQuestions = useCallback(async () => {
     setIsLoading(true);
+    setErrorMsg('');
     try {
       const res = await apiService.assessment.getQuestions({
         search: search.trim() || undefined,
-        difficulty: selectedDifficulty !== 'all' ? selectedDifficulty : undefined,
-        type: selectedType !== 'all' ? selectedType : undefined,
-        context_id: selectedContextId !== 'all' ? Number(selectedContextId) : undefined,
-        status: selectedStatus !== 'all' ? selectedStatus : undefined,
+        type: typeFilter !== 'all' ? typeFilter : undefined,
+        difficulty: difficultyFilter !== 'all' ? difficultyFilter : undefined,
+        status: statusFilter !== 'all' ? statusFilter : undefined,
+        context_id: contextFilter !== 'all' ? contextFilter : undefined,
+        learning_topic_id: learningTopicFilter !== 'all' ? learningTopicFilter : undefined,
+        tag_id: tagFilter !== 'all' ? tagFilter : undefined,
+        page,
+        per_page: perPage,
       });
-      if (res && res.data) {
-        setQuestions(res.data);
+      setQuestions(Array.isArray(res?.data) ? res.data : []);
+      if (res?.stats) setStats(res.stats);
+      if (res?.meta) {
+        setTotalPages(Number(res.meta.last_page || 1));
+        setTotalItems(Number(res.meta.total || 0));
       }
-    } catch {
+      setSelectedIds([]);
+    } catch (err) {
+      setErrorMsg(getErrorMessage(err, 'Gagal memuat daftar Question Bank.'));
       setQuestions([]);
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const fetchContexts = async () => {
-    try {
-      const res = await apiService.assessment.getContexts({ per_page: 100 });
-      if (res && res.data) {
-        setContexts(res.data);
-      }
-    } catch {
-      setContexts([]);
-    }
-  };
-
-  const fetchQuestionBanks = async (includeArchived = false) => {
-    if (includeArchived) {
-      setIsManagingBanksLoading(true);
-    } else {
-      setIsBanksLoading(true);
-    }
-    try {
-      const res = await apiService.assessment.getQuestionBanks({ include_archived: includeArchived || undefined });
-      const availableBanks = res?.data ?? [];
-      const activeBanks = availableBanks.filter((bank) => bank.row_status === 1);
-      setBanks(activeBanks);
-      if (includeArchived) setManagedBanks(availableBanks);
-      setBankId((current) => current || activeBanks[0]?.id || '');
-      setBankLoadError('');
-    } catch (error) {
-      console.error(error);
-      if (includeArchived) {
-        setBankManagerError('Daftar bank soal gagal dimuat.');
-      } else {
-        setBankLoadError('Daftar bank soal gagal dimuat.');
-      }
-    } finally {
-      if (includeArchived) {
-        setIsManagingBanksLoading(false);
-      } else {
-        setIsBanksLoading(false);
-      }
-    }
-  };
-
-  const openBankManager = () => {
-    setBankManagerError('');
-    setIsBankManagerOpen(true);
-    fetchQuestionBanks(true);
-  };
-
-  const handleBankSelection = (value: string) => {
-    if (value === CREATE_BANK_OPTION) {
-      setEditingBankId(null);
-      setBankName('');
-      setBankLevel('umum');
-      setBankSubject('');
-      setBankFormError('');
-      setIsBankModalOpen(true);
-      return;
-    }
-
-    setBankId(value ? Number(value) : '');
-  };
-
-  const handleEditBank = (bank: QuestionBankOption) => {
-    setEditingBankId(bank.id);
-    setBankName(bank.name);
-    setBankLevel(bank.level);
-    setBankSubject(bank.subject);
-    setBankFormError('');
-    setIsBankModalOpen(true);
-  };
-
-  const handleCreateBank = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsCreatingBank(true);
-    setBankFormError('');
-
-    try {
-      const bankData = {
-        name: bankName.trim(),
-        level: bankLevel,
-        subject: bankSubject.trim(),
-      };
-      const response = editingBankId
-        ? await apiService.assessment.updateQuestionBank(editingBankId, bankData)
-        : await apiService.assessment.createQuestionBank(bankData);
-      const createdBank = response?.data;
-
-      if (!createdBank?.id) {
-        throw new Error('Respons bank soal tidak valid.');
-      }
-
-      setBanks((current) => {
-        const updated = current.filter((bank) => bank.id !== createdBank.id);
-        return [...updated, createdBank].sort((a, b) => a.name.localeCompare(b.name));
-      });
-      setManagedBanks((current) => {
-        const updated = current.filter((bank) => bank.id !== createdBank.id);
-        return [...updated, createdBank].sort((a, b) => a.name.localeCompare(b.name));
-      });
-      if (!editingBankId) setBankId(createdBank.id);
-      setIsBankModalOpen(false);
-      setEditingBankId(null);
-    } catch (error) {
-      console.error(error);
-      setBankFormError('Bank soal gagal dibuat. Periksa isian dan coba lagi.');
-    } finally {
-      setIsCreatingBank(false);
-    }
-  };
-
-  const handleArchiveBank = async (bank: QuestionBankOption) => {
-    if (!window.confirm(`Arsipkan bank soal "${bank.name}"? Soal yang sudah ada akan tetap tersimpan.`)) return;
-    setBankManagerError('');
-
-    try {
-      await apiService.assessment.archiveQuestionBank(bank.id);
-      setBanks((current) => current.filter((item) => item.id !== bank.id));
-      setManagedBanks((current) => current.map((item) => item.id === bank.id ? { ...item, row_status: 0 } : item));
-      setBankId((current) => current === bank.id ? '' : current);
-    } catch (error) {
-      console.error(error);
-      setBankManagerError('Bank soal tidak dapat diarsipkan. Periksa apakah bank masih digunakan oleh blueprint aktif.');
-    }
-  };
-
-  const handleRestoreBank = async (bank: QuestionBankOption) => {
-    setBankManagerError('');
-
-    try {
-      const response = await apiService.assessment.restoreQuestionBank(bank.id);
-      const restoredBank = response?.data;
-      if (!restoredBank?.id) throw new Error('Respons bank soal tidak valid.');
-      setBanks((current) => [...current.filter((item) => item.id !== restoredBank.id), restoredBank].sort((a, b) => a.name.localeCompare(b.name)));
-      setManagedBanks((current) => current.map((item) => item.id === restoredBank.id ? restoredBank : item));
-    } catch (error) {
-      console.error(error);
-      setBankManagerError('Bank soal gagal dipulihkan. Coba lagi.');
-    }
-  };
-  useEffect(() => {
-    fetchContexts();
-    fetchQuestionBanks();
-  }, []);
+  }, [search, typeFilter, difficultyFilter, statusFilter, contextFilter, learningTopicFilter, tagFilter, page, perPage]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchQuestions();
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [search, selectedDifficulty, selectedType, selectedContextId, selectedStatus]);
+    void loadReferenceData();
+  }, [loadReferenceData]);
 
-  const handleOpenCreate = () => {
-    setEditingId(null);
-    setFormError('');
-    setStem('');
-    setBankId(banks[0]?.id ?? '');
-    setContextId('');
-    setType('single');
-    setDifficulty('medium');
-    setEstimatedSeconds(60);
-    setScoreWeight(1);
-    setExplanation('');
-    setStatus('draft');
-    setOptions([
-      { key: 'A', text: '', score: 0 },
-      { key: 'B', text: '', score: 0 },
-      { key: 'C', text: '', score: 0 },
-      { key: 'D', text: '', score: 0 },
-      { key: 'E', text: '', score: 0 },
-    ]);
-    setCorrectKey('A');
-    setIsModalOpen(true);
+  useEffect(() => {
+    void loadQuestions();
+  }, [loadQuestions]);
+
+  // Handle cross-tab navigation handoffs from Context Bank
+  useEffect(() => {
+    if (!data?.nonce) return;
+    if (data.action === 'create' && data.prefillContextId) {
+      setEditingQuestion(null);
+      setPrefillContextId(data.prefillContextId);
+      setMode('wizard');
+    } else if (data.action === 'filter_tag' && data.filterTagId) {
+      setMode('list');
+      setTagFilter(String(data.filterTagId));
+      setPage(1);
+    }
+  }, [data?.nonce, data?.action, data?.prefillContextId, data?.filterTagId]);
+
+  const activeFilterCount =
+    (typeFilter !== 'all' ? 1 : 0) +
+    (difficultyFilter !== 'all' ? 1 : 0) +
+    (statusFilter !== 'all' ? 1 : 0) +
+    (contextFilter !== 'all' ? 1 : 0) +
+    (learningTopicFilter !== 'all' ? 1 : 0) +
+    (tagFilter !== 'all' ? 1 : 0) +
+    (search.trim() ? 1 : 0);
+
+  const resetFilters = () => {
+    setSearch('');
+    setSearchDraft('');
+    setTypeFilter('all');
+    setDifficultyFilter('all');
+    setStatusFilter('all');
+    setContextFilter('all');
+    setLearningTopicFilter('all');
+    setTagFilter('all');
+    setPage(1);
   };
 
-  const handleOpenEdit = (q: QuestionItem) => {
-    setEditingId(q.id);
-    setFormError('');
-    setStem(q.stem);
-    setBankId(q.bank_id);
-    setContextId(q.context_id ?? '');
-    setType(q.type);
-    setDifficulty(q.difficulty);
-    setEstimatedSeconds(q.estimated_seconds || 60);
-    setScoreWeight(Number(q.score_weight) || 1);
-    setExplanation(q.explanation ?? '');
-    setStatus(q.status === 'revision_needed' ? 'draft' : q.status);
-
-    if (q.options && Array.isArray(q.options) && q.options.length > 0) {
-      setOptions(q.options.map((opt) => ({ key: opt.key, text: opt.text, score: opt.score ?? 0 })));
-    } else {
-      setOptions([
-        { key: 'A', text: '', score: 0 },
-        { key: 'B', text: '', score: 0 },
-        { key: 'C', text: '', score: 0 },
-        { key: 'D', text: '', score: 0 },
-        { key: 'E', text: '', score: 0 },
-      ]);
-    }
-
-    if (q.answer_key) {
-      if (typeof q.answer_key === 'string') setCorrectKey(q.answer_key);
-      else if (q.answer_key.correct_key) setCorrectKey(q.answer_key.correct_key);
-      else if (Array.isArray(q.answer_key)) setCorrectKey(q.answer_key[0] || 'A');
-    }
-
-    setIsModalOpen(true);
+  const openCreateWizard = (ctxId: number | null = null) => {
+    setEditingQuestion(null);
+    setPrefillContextId(ctxId);
+    setMode('wizard');
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!stem.trim()) return;
-    if (!bankId) {
-      setFormError('Pilih bank soal sebelum menyimpan.');
-      return;
-    }
+  const openEditWizard = (q: AssessmentQuestionRecord) => {
+    setEditingQuestion(q);
+    setPrefillContextId(q.context_id ?? null);
+    setMode('wizard');
+  };
 
-    setIsSubmitting(true);
-    setFormError('');
+  const handleSaveWizard = async (payload: Record<string, any>) => {
     try {
-      const payload: any = {
-        bank_id: Number(bankId),
-        context_id: contextId ? Number(contextId) : null,
-        stem: stem.trim(),
-        type,
-        difficulty,
-        estimated_seconds: Number(estimatedSeconds),
-        score_weight: Number(scoreWeight),
-        explanation: explanation.trim() || null,
-        status,
-        options: options.map((opt) => ({
-          key: opt.key,
-          text: opt.text.trim(),
-          score: type === 'scale' ? Number(opt.score) : opt.key === correctKey ? 1 : 0,
-        })),
-        answer_key: type === 'scale' ? null : { correct_key: correctKey },
-      };
-
-      if (editingId) {
-        await apiService.assessment.updateQuestion(editingId, payload);
+      if (editingQuestion) {
+        await apiService.assessment.updateQuestion(editingQuestion.id, payload);
+        alertActions.success('Question berhasil diperbarui.');
       } else {
         await apiService.assessment.createQuestion(payload);
+        alertActions.success('Question baru berhasil ditambahkan.');
       }
-      setIsModalOpen(false);
-      fetchQuestions();
+      setMode('list');
+      setEditingQuestion(null);
+      setPrefillContextId(null);
+      await Promise.all([loadQuestions(), loadReferenceData()]);
     } catch (err) {
-      console.error(err);
-      setFormError('Soal gagal disimpan. Periksa isian dan coba lagi.');
-    } finally {
-      setIsSubmitting(false);
+      alertActions.error(getErrorMessage(err, 'Gagal menyimpan Question.'));
+      throw err;
     }
   };
 
-  const handleDelete = async (id: number) => {
-    if (!confirm('Apakah Anda yakin ingin menghapus butir pertanyaan ini? ')) return;
+  const handleSubmitReview = async (q: AssessmentQuestionRecord) => {
     try {
-      await apiService.assessment.deleteQuestion(id);
-      fetchQuestions();
+      await apiService.assessment.submitQuestionReview(q.id);
+      alertActions.success('Soal diajukan ke status Pending Review.');
+      await loadQuestions();
     } catch (err) {
-      console.error(err);
+      alertActions.error(getErrorMessage(err, 'Gagal mengajukan review.'));
     }
   };
 
-  const handleSubmitForReview = async (id: number) => {
-    try {
-      await apiService.assessment.submitQuestionReview(id);
-      fetchQuestions();
-    } catch (err: any) {
-      alert(err.message || 'Gagal mengajukan review soal.');
-    }
-  };
-
-  const handleOpenReviewModal = (q: QuestionItem) => {
-    setSelectedReviewQuestion(q);
-    setReviewAction('approve');
-    setReviewPoints(10);
-    setReviewNotes('Soal diverifikasi dan memenuhi standar kurikulum.');
-    setIsReviewModalOpen(true);
-  };
-
-  const handleSubmitReviewDecision = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedReviewQuestion) return;
+  const handleSingleReview = async () => {
+    if (!reviewTarget) return;
     setIsSubmittingReview(true);
     try {
       if (reviewAction === 'approve') {
-        await apiService.assessment.approveQuestion(selectedReviewQuestion.id, {
-          points_rewarded: Number(reviewPoints),
-          review_notes: reviewNotes,
+        await apiService.assessment.approveQuestion(reviewTarget.id, {
+          points_rewarded: reviewPoints,
+          review_notes: reviewNotes.trim() || undefined,
         });
+        alertActions.success(`Soal disetujui (+${reviewPoints} poin mentor).`);
       } else {
-        await apiService.assessment.rejectQuestion(selectedReviewQuestion.id, {
-          review_notes: reviewNotes,
+        await apiService.assessment.rejectQuestion(reviewTarget.id, {
+          review_notes: reviewNotes.trim() || 'Mohon diperbaiki sesuai pedoman.',
         });
+        alertActions.success('Soal dikembalikan untuk revisi.');
       }
-      setIsReviewModalOpen(false);
-      fetchQuestions();
-    } catch (err: any) {
-      alert(err.message || 'Gagal memproses review soal.');
+      setReviewTarget(null);
+      await loadQuestions();
+    } catch (err) {
+      alertActions.error(getErrorMessage(err, 'Gagal menyimpan keputusan review.'));
     } finally {
       setIsSubmittingReview(false);
     }
   };
 
-  const getStatusBadge = (status: string, points?: number | null) => {
-    switch (status) {
-      case 'approved':
-        return (
-          <span className="inline-flex items-center gap-1.5">
-            <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px]">
-              Disetujui
-            </Badge>
-            {points && points > 0 ? (
-              <Badge variant="outline" className="text-[10px] bg-primary/10 text-primary border-primary/20">
-                +{points} Poin
-              </Badge>
-            ) : null}
-          </span>
-        );
-      case 'under_review':
-        return (
-          <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 text-[10px]">
-            Menunggu Review
-          </Badge>
-        );
-      case 'revision_needed':
-        return (
-          <Badge className="bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30 text-[10px]">
-            Perlu Revisi
-          </Badge>
-        );
-      default:
-        return (
-          <Badge variant="outline" className="text-muted-foreground border-border text-[10px]">
-            Draft
-          </Badge>
-        );
+  const handleBulkReview = async () => {
+    if (selectedIds.length === 0) return;
+    setIsSubmittingReview(true);
+    try {
+      await apiService.assessment.bulkReviewQuestions({
+        question_ids: selectedIds,
+        action: bulkAction,
+        points_rewarded: bulkAction === 'approve' ? bulkPoints : undefined,
+        review_notes: bulkNotes.trim() || undefined,
+      });
+      alertActions.success(`Review massal selesai untuk ${selectedIds.length} soal.`);
+      setIsBulkReviewOpen(false);
+      setBulkNotes('');
+      await loadQuestions();
+    } catch (err) {
+      alertActions.error(getErrorMessage(err, 'Gagal memproses review massal.'));
+    } finally {
+      setIsSubmittingReview(false);
     }
   };
 
-  const getDifficultyBadge = (diff: string) => {
-    switch (diff) {
-      case 'easy':
-        return <Badge variant="outline" className="text-emerald-600 dark:text-emerald-400 border-emerald-500/30">Mudah</Badge>;
-      case 'medium':
-        return <Badge variant="outline" className="text-blue-600 dark:text-blue-400 border-blue-500/30">Sedang</Badge>;
-      case 'hard':
-        return <Badge variant="outline" className="text-amber-600 dark:text-amber-400 border-amber-500/30">Sulit</Badge>;
-      case 'hots':
-        return <Badge variant="outline" className="text-rose-600 dark:text-rose-400 border-rose-500/30 font-semibold">HOTS</Badge>;
-      default:
-        return <Badge variant="outline">{diff}</Badge>;
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setIsDeleting(true);
+    try {
+      await apiService.assessment.deleteQuestion(deleteTarget.id);
+      alertActions.success('Question berhasil dihapus.');
+      setDeleteTarget(null);
+      await Promise.all([loadQuestions(), loadReferenceData()]);
+    } catch (err) {
+      alertActions.error(getErrorMessage(err, 'Gagal menghapus Question.'));
+    } finally {
+      setIsDeleting(false);
     }
   };
+
+  const toggleSelect = (id: number) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.length === questions.length) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(questions.map((q) => q.id));
+    }
+  };
+
+  // Render 3-Step Wizard Mode
+  if (mode === 'wizard') {
+    return (
+      <>
+        <QuestionWizard
+          editingQuestion={editingQuestion}
+          initialContextId={prefillContextId}
+          contexts={contexts}
+          learningTopics={learningTopics}
+          questionTags={questionTags}
+          onOpenTagManager={() => setIsTagModalOpen(true)}
+          onCancel={() => {
+            setMode('list');
+            setEditingQuestion(null);
+            setPrefillContextId(null);
+          }}
+          onSubmit={handleSaveWizard}
+        />
+        <TaxonomyManagerDialog
+          open={isTagModalOpen}
+          onOpenChange={setIsTagModalOpen}
+          title="Kelola Tag Question"
+          description="Tag khusus soal (terpisah dari Topic Context). Tag yang masih dipakai soal tidak dapat dihapus."
+          itemLabel="Tag Question"
+          usageLabel="soal"
+          accent="chart-3"
+          items={questionTags}
+          getUsageCount={(item) => Number(item.questions_count || 0)}
+          onCreate={async (name) => {
+            await apiService.assessment.createQuestionTag({ name });
+            await Promise.all([loadReferenceData(), loadQuestions()]);
+          }}
+          onUpdate={async (id, name) => {
+            await apiService.assessment.updateQuestionTag(id, { name });
+            await Promise.all([loadReferenceData(), loadQuestions()]);
+          }}
+          onDelete={async (id) => {
+            await apiService.assessment.deleteQuestionTag(id);
+            await Promise.all([loadReferenceData(), loadQuestions()]);
+          }}
+        />
+      </>
+    );
+  }
 
   return (
-    <div className="p-4 sm:p-6 md:p-8 max-w-7xl mx-auto space-y-6">
-      {/* Header section */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-6">
-        <div>
-          <div className="flex items-center gap-2 mb-1.5">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-primary/10 text-primary border border-primary/20">
-              <Sparkles className="size-3" />
-              Layer 1 CBT: Master Assessment
-            </span>
+    <div className="space-y-6 pb-24">
+      {/* Main Header Card (chart-3 accent) */}
+      <Card className="overflow-hidden border-border">
+        <div className="flex flex-col gap-4 border-b border-border bg-chart-3/10 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-chart-3 text-white">
+              <ClipboardCheck className="size-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold tracking-tight text-foreground sm:text-xl">
+                Question Bank
+              </h1>
+              <p className="text-xs text-muted-foreground">
+                Bank soal 7 format dengan wizard 3 tahap, relasi dinamis wacana tanpa judul, dan alur Review Poin Mentor.
+              </p>
+            </div>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground flex items-center gap-2.5">
-            <Radio className="size-7 text-primary" />
-            Question Bank (Bank Soal)
-          </h1>
-          <p className="text-xs sm:text-sm text-muted-foreground mt-1 max-w-2xl">
-            Pengelolaan butir soal multi-format (Pilihan Ganda, Skala Likert/TKP 1–5, Esai), kunci jawaban, tagging topik, estimasi durasi, dan pembahasan TeX/LaTeX.
-          </p>
-        </div>
 
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={openBankManager} variant="outline" className="gap-2 shrink-0 min-h-11 sm:min-h-10">
-            <Archive className="size-4" />
-            Kelola Bank
-          </Button>
-          <Button onClick={handleOpenCreate} className="gap-2 shrink-0 min-h-11 sm:min-h-10 font-semibold">
-            <Plus className="size-4" />
-            Tambah Soal Baru
-          </Button>
-        </div>
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div className="flex flex-col lg:flex-row gap-3 items-center justify-between rounded-xl border border-border bg-card p-4">
-        <div className="relative w-full lg:w-72">
-          <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
-          <Input
-            placeholder="Cari teks soal atau pembahasan..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 h-10 text-xs bg-background border-input text-foreground placeholder:text-muted-foreground"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
-          {/* Difficulty filter */}
-          <select
-            value={selectedDifficulty}
-            aria-label="Filter tingkat kesulitan"
-            onChange={(e) => setSelectedDifficulty(e.target.value)}
-            className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-medium text-foreground transition focus:outline-none focus:ring-2 focus:ring-ring/40"
-          >
-            <option value="all">Semua Kesulitan</option>
-            <option value="easy">Mudah</option>
-            <option value="medium">Sedang</option>
-            <option value="hard">Sulit</option>
-            <option value="hots">HOTS</option>
-          </select>
-
-          {/* Type filter */}
-          <select
-            value={selectedType}
-            aria-label="Filter tipe pertanyaan"
-            onChange={(e) => setSelectedType(e.target.value)}
-            className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-medium text-foreground transition focus:outline-none focus:ring-2 focus:ring-ring/40"
-          >
-            <option value="all">Semua Format</option>
-            <option value="single">Pilihan Ganda Biasa</option>
-            <option value="scale">Skala TKP (1–5)</option>
-            <option value="multi">Pilihan Ganda Kompleks</option>
-            <option value="essay">Esai / Uraian</option>
-          </select>
-
-          {/* Context filter */}
-          <select
-            value={selectedContextId}
-            aria-label="Filter wacana induk"
-            onChange={(e) => setSelectedContextId(e.target.value)}
-            className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-medium text-foreground transition focus:outline-none focus:ring-2 focus:ring-ring/40 max-w-44 truncate"
-          >
-            <option value="all">Semua Wacana</option>
-            {contexts.map((ctx) => (
-              <option key={ctx.id} value={ctx.id}>
-                {ctx.title}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* Review Status Filter Tabs */}
-      <div className="flex items-center gap-1.5 p-1 rounded-xl bg-card border border-border overflow-x-auto">
-        {[
-          { key: 'all', label: 'Semua Status' },
-          { key: 'draft', label: 'Draft' },
-          { key: 'under_review', label: 'Menunggu Review' },
-          { key: 'approved', label: 'Disetujui' },
-          { key: 'revision_needed', label: 'Perlu Revisi' },
-        ].map((tab) => (
-          <button
-            key={tab.key}
-            onClick={() => setSelectedStatus(tab.key)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
-              selectedStatus === tab.key
-                ? 'bg-primary text-primary-foreground'
-                :'text-muted-foreground hover:text-foreground hover:bg-muted'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Questions List */}
-      {isLoading ? (
-        <div className="space-y-3">
-          {[1, 2, 3].map((n) => (
-            <div
-              key={n}
-              className="h-28 rounded-xl border border-border bg-card p-5 animate-pulse"
-            />
-          ))}
-        </div>
-      ) : questions.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border p-8 sm:p-12 text-center bg-card">
-          <div className="mx-auto size-14 rounded-xl bg-muted flex items-center justify-center text-muted-foreground">
-            <Radio className="size-7" />
-          </div>
-          <h3 className="mt-3 text-base font-semibold text-foreground">
-            Belum Ada Butir Soal
-          </h3>
-          <p className="mt-1 text-xs text-muted-foreground max-w-sm mx-auto">
-            Mulai tambahkan butir soal baru, tentukan kunci jawaban, atau tautkan ke wacana induk stimulus.
-          </p>
-          <Button onClick={handleOpenCreate} variant="outline" className="mt-4 gap-2 text-xs border-border hover:bg-accent">
-            <Plus className="size-3.5" /> Buat Soal Pertama
-          </Button>
-        </div>
-      ) : (
-        <div className="space-y-3.5">
-          {questions.map((q, idx) => (
-            <div
-              key={q.id}
-              className="group rounded-xl border border-border bg-card p-5 transition-all duration-200 hover:border-primary/50"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                <div className="space-y-2 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-primary">#{idx + 1}</span>
-                    {getStatusBadge(q.status, q.points_rewarded)}
-                    {getDifficultyBadge(q.difficulty)}
-                    {q.bank && <Badge variant="outline" className="text-[10px]">{q.bank.name}</Badge>}
-                    <Badge variant="secondary" className="text-[10px] uppercase font-mono">
-                      {q.type}
-                    </Badge>
-                    <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                      <Clock className="size-3" /> {q.estimated_seconds} dtk
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                      <Award className="size-3" /> Bobot {q.score_weight}
-                    </span>
-                    {q.context && (
-                      <Badge variant="outline" className="gap-1 text-purple-600 dark:text-purple-400 border-purple-500/30 text-[10px]">
-                        <FileText className="size-2.5" /> Wacana: {q.context.title}
-                      </Badge>
-                    )}
-                  </div>
-
-                  {/* Stem preview */}
-                  <p className="text-sm text-foreground leading-relaxed font-medium">
-                    {q.stem}
-                  </p>
-
-                  {/* Revision notes if any */}
-                  {q.status === 'revision_needed' && q.review_notes && (
-                    <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/20 text-xs text-rose-700 dark:text-rose-300">
-                      <strong>Catatan Revisi Reviewer:</strong> {q.review_notes}
-                    </div>
-                  )}
-
-                  {/* Options summary */}
-                  {q.options && q.options.length > 0 && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 pt-2">
-                      {q.options.map((opt) => (
-                        <div
-                          key={opt.key}
-                          className="flex items-center gap-1.5 text-xs text-muted-foreground bg-muted px-2.5 py-1 rounded-lg border border-border"
-                        >
-                          <span className="font-semibold text-foreground">{opt.key}.</span>
-                          <span className="truncate">{opt.text}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Actions */}
-                <div className="flex items-center gap-1.5 shrink-0 pt-2 sm:pt-0">
-                  {q.status === 'draft' && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleSubmitForReview(q.id)}
-                      className="h-8 text-[11px] bg-primary/5 hover:bg-primary/15 text-primary border-primary/20"
-                    >
-                      Ajukan Review
-                    </Button>
-                  )}
-
-                  {q.status === 'under_review' && (
-                    <Button
-                      size="sm"
-                      onClick={() => handleOpenReviewModal(q)}
-                      className="h-8 text-[11px] bg-amber-500 hover:bg-amber-600 text-white font-semibold"
-                    >
-                      Review / Verifikasi
-                    </Button>
-                  )}
-
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => handleOpenEdit(q)}
-                    className="h-8 w-8 p-0 text-muted-foreground hover:text-primary"
-                    aria-label={`Ubah soal #${q.id}`}
-                  >
-                    <Edit2 className="size-3.5" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => handleDelete(q.id)}
-                    className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                    aria-label={`Hapus soal #${q.id}`}
-                  >
-                    <Trash2 className="size-3.5" />
-                  </Button>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Create / Edit Modal Dialog */}
-      <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
-        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto border border-border bg-card">
-          <DialogHeader>
-            <DialogTitle className="text-base font-semibold text-foreground">
-              {editingId ? 'Edit Butir Soal' :'Tambah Butir Soal Baru'}
-            </DialogTitle>
-          </DialogHeader>
-
-          <form onSubmit={handleSubmit} className="space-y-4 py-2">
-            {formError && (
-              <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                {formError}
-              </p>
-            )}
-            {bankLoadError && (
-              <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                {bankLoadError}
-              </p>
-            )}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="q-bank" className="text-xs">
-                  Bank Soal <span className="text-destructive">*</span>
-                </Label>
-                <select
-                  id="q-bank"
-                  aria-label="Pilih bank soal"
-                  required
-                  disabled={isBanksLoading}
-                  value={bankId}
-                  onChange={(e) => handleBankSelection(e.target.value)}
-                  className="w-full h-10 rounded-xl border border-input bg-background px-3 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40 disabled:opacity-60"
-                >
-                  <option value="">
-                    {isBanksLoading ? 'Memuat bank soal…' : banks.length === 0 ? 'Belum ada bank soal' : 'Pilih bank soal'}
-                  </option>
-                  {banks.map((bank) => (
-                    <option key={bank.id} value={bank.id}>
-                      {bank.name} — {bank.subject}
-                    </option>
-                  ))}
-                  <option value={CREATE_BANK_OPTION}>+ Tambah bank soal baru…</option>
-                </select>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="q-context" className="text-xs">
-                  Tautkan ke Wacana Induk
-                </Label>
-                <select
-                  id="q-context"
-                  aria-label="Pilih wacana induk untuk butir soal"
-                  value={contextId}
-                  onChange={(e) => setContextId(e.target.value ? Number(e.target.value) :'')}
-                  className="w-full h-10 rounded-xl border border-input bg-background px-3 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40"
-                >
-                  <option value="">Tanpa Wacana (Mandiri)</option>
-                  {contexts.map((ctx) => (
-                    <option key={ctx.id} value={ctx.id}>
-                      {ctx.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="q-difficulty" className="text-xs">
-                  Tingkat Kesulitan
-                </Label>
-                <select
-                  id="q-difficulty"
-                  aria-label="Pilih tingkat kesulitan soal"
-                  value={difficulty}
-                  onChange={(e) => setDifficulty(e.target.value as any)}
-                  className="w-full h-10 rounded-xl border border-input bg-background px-3 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40"
-                >
-                  <option value="easy">Mudah</option>
-                  <option value="medium">Sedang</option>
-                  <option value="hard">Sulit</option>
-                  <option value="hots">HOTS (Higher Order)</option>
-                </select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="q-type" className="text-xs">
-                  Format Soal
-                </Label>
-                <select
-                  id="q-type"
-                  aria-label="Pilih format pertanyaan"
-                  value={type}
-                  onChange={(e) => setType(e.target.value)}
-                  className="w-full h-10 rounded-xl border border-input bg-background px-3 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40"
-                >
-                  <option value="single">Pilihan Ganda (PG 1 Kunci)</option>
-                  <option value="scale">Skala 1–5 (TKP CPNS)</option>
-                  <option value="multi">Pilihan Ganda Kompleks</option>
-                  <option value="essay">Esai / Uraian</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Stem question text */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="q-stem" className="text-xs">
-                  Pertanyaan / Soal <span className="text-destructive">*</span>
-                </Label>
-                <span className="text-[11px] text-muted-foreground">
-                  Mendukung sintaks TeX ($$x^2$$)
-                </span>
-              </div>
-              <Textarea
-                id="q-stem"
-                required
-                rows={4}
-                placeholder="Tuliskan pertanyaan soal di sini..."
-                value={stem}
-                onChange={(e) => setStem(e.target.value)}
-                className="text-xs leading-relaxed bg-background border-input text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
-              />
-            </div>
-
-            {/* Options Builder */}
-            {type !== 'essay' && (
-              <div className="space-y-2 pt-2 border-t border-border">
-                <Label className="text-xs font-semibold text-foreground block">
-                  Opsi Pilihan Jawaban:
-                </Label>
-                <div className="space-y-2">
-                  {options.map((opt, i) => (
-                    <div key={opt.key} className="flex items-center gap-2">
-                      <span className="font-semibold text-xs size-7 rounded-lg bg-muted text-foreground flex items-center justify-center shrink-0 border border-border">
-                        {opt.key}
-                      </span>
-                      <Input
-                        aria-label={`Teks opsi ${opt.key}`}
-                        placeholder={`Teks pilihan ${opt.key}...`}
-                        value={opt.text}
-                        onChange={(e) => {
-                          const updated = [...options];
-                          updated[i].text = e.target.value;
-                          setOptions(updated);
-                        }}
-                        className="text-xs h-9 flex-1 bg-background border-input text-foreground placeholder:text-muted-foreground"
-                      />
-
-                      {type === 'scale' ? (
-                        <div className="flex items-center gap-1 shrink-0">
-                          <span className="text-[11px] text-muted-foreground">Skor:</span>
-                          <Input
-                            type="number"
-                            aria-label={`Skor opsi ${opt.key}`}
-                            min={1}
-                            max={5}
-                            value={opt.score || 1}
-                            onChange={(e) => {
-                              const updated = [...options];
-                              updated[i].score = Number(e.target.value);
-                              setOptions(updated);
-                            }}
-                            className="text-xs h-9 w-14 text-center bg-background border-input text-foreground"
-                          />
-                        </div>
-                      ) : (
-                        <label className="flex items-center gap-1.5 text-xs shrink-0 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="correct_answer"
-                            checked={correctKey === opt.key}
-                            onChange={() => setCorrectKey(opt.key)}
-                            className="size-4 accent-primary"
-                          />
-                          <span className="text-[11px] text-muted-foreground font-medium">Kunci</span>
-                        </label>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Timer and Score Weight */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="q-seconds" className="text-xs">
-                  Estimasi Waktu Pengerjaan (Detik)
-                </Label>
-                <Input
-                  id="q-seconds"
-                  type="number"
-                  min={10}
-                  max={1800}
-                  value={estimatedSeconds}
-                  onChange={(e) => setEstimatedSeconds(Number(e.target.value))}
-                  className="text-xs h-10 bg-background border-input text-foreground"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="q-score" className="text-xs">
-                  Bobot Skor Dasar
-                </Label>
-                <Input
-                  id="q-score"
-                  type="number"
-                  step="0.25"
-                  min={0}
-                  max={100}
-                  value={scoreWeight}
-                  onChange={(e) => setScoreWeight(Number(e.target.value))}
-                  className="text-xs h-10 bg-background border-input text-foreground"
-                />
-              </div>
-            </div>
-
-            {/* Explanation text */}
-            <div className="space-y-1.5">
-              <Label htmlFor="q-explanation" className="text-xs">
-                Pembahasan Jawaban (Opsional)
-              </Label>
-              <Textarea
-                id="q-explanation"
-                rows={3}
-                placeholder="Penjelasan cara penyelesaian butir soal..."
-                value={explanation}
-                onChange={(e) => setExplanation(e.target.value)}
-                className="text-xs leading-relaxed bg-background border-input text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
-              />
-            </div>
-
-            <DialogFooter className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-border">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => setIsModalOpen(false)}
-                disabled={isSubmitting}
-                className="w-full sm:w-auto text-xs min-h-10"
-              >
-                Batal
-              </Button>
-              <Button
-                type="submit"
-                disabled={isSubmitting || isBanksLoading || !bankId}
-                className="w-full sm:w-auto text-xs min-h-10 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold"
-              >
-                {isSubmitting ? 'Menyimpan…' : editingId ? 'Perbarui Soal' :'Simpan Soal'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={isBankModalOpen} onOpenChange={setIsBankModalOpen}>
-        <DialogContent className="sm:max-w-md border border-border bg-card">
-          <DialogHeader>
-            <DialogTitle className="text-base font-semibold text-foreground">
-              {editingBankId ? 'Edit Bank Soal' : 'Tambah Bank Soal'}
-            </DialogTitle>
-          </DialogHeader>
-          <form onSubmit={handleCreateBank} className="space-y-4 py-2">
-            {bankFormError && (
-              <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                {bankFormError}
-              </p>
-            )}
-            <div className="space-y-1.5">
-              <Label htmlFor="bank-name" className="text-xs">
-                Nama Bank Soal <span className="text-destructive">*</span>
-              </Label>
-              <Input
-                id="bank-name"
-                required
-                maxLength={255}
-                value={bankName}
-                onChange={(e) => setBankName(e.target.value)}
-                placeholder="Contoh: Bank Soal SNBT 2027"
-                className="h-10 text-xs bg-background"
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="bank-level" className="text-xs">
-                  Jenjang <span className="text-destructive">*</span>
-                </Label>
-                <select
-                  id="bank-level"
-                  required
-                  value={bankLevel}
-                  onChange={(e) => setBankLevel(e.target.value)}
-                  className="w-full h-10 rounded-xl border border-input bg-background px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40"
-                >
-                  <option value="umum">Umum</option>
-                  <option value="sd">SD</option>
-                  <option value="smp">SMP</option>
-                  <option value="sma">SMA</option>
-                  <option value="cpns">CPNS</option>
-                </select>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="bank-subject" className="text-xs">
-                  Mata Pelajaran <span className="text-destructive">*</span>
-                </Label>
-                <Input
-                  id="bank-subject"
-                  required
-                  maxLength={255}
-                  value={bankSubject}
-                  onChange={(e) => setBankSubject(e.target.value)}
-                  placeholder="Contoh: Penalaran Umum"
-                  className="h-10 text-xs bg-background"
-                />
-              </div>
-            </div>
-            <DialogFooter className="pt-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedIds.length > 0 && (
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setIsBankModalOpen(false)}
-                disabled={isCreatingBank}
+                size="sm"
+                onClick={() => setIsBulkReviewOpen(true)}
+                className="h-9 gap-1.5 whitespace-nowrap border-chart-4/50 bg-chart-4/10 text-chart-4 hover:bg-chart-4/20"
               >
-                Batal
+                <CheckSquare className="size-3.5" />
+                Review Massal ({selectedIds.length})
               </Button>
-              <Button type="submit" disabled={isCreatingBank}>
-                {isCreatingBank ? 'Menyimpan…' : editingBankId ? 'Simpan Perubahan' : 'Simpan & Pilih Bank'}
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsTagModalOpen(true)}
+              className="h-9 gap-1.5 whitespace-nowrap bg-background"
+            >
+              <Tag className="size-3.5 text-chart-3" />
+              Kelola Tag Question
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => openCreateWizard(null)}
+              className="h-9 gap-1.5 whitespace-nowrap bg-chart-3 text-white hover:bg-chart-3/90"
+            >
+              <Plus className="size-4" />
+              Tambah Question
+            </Button>
+          </div>
+        </div>
+
+        {/* Summary Statistics Row */}
+        <div className="grid grid-cols-2 divide-y divide-border bg-card sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          <div className="px-5 py-3.5">
+            <p className="text-xs text-muted-foreground">Total Question</p>
+            <p className="mt-0.5 text-2xl font-bold tabular-nums text-foreground">
+              {stats.total_questions}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsTagModalOpen(true)}
+            className="px-5 py-3.5 text-left transition-colors hover:bg-muted/40"
+          >
+            <p className="text-xs text-muted-foreground">Total Question Tag</p>
+            <p className="mt-0.5 text-2xl font-bold tabular-nums text-chart-3">
+              {stats.total_tags}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter((prev) => (prev === 'pending_review' ? 'all' : 'pending_review'));
+              setPage(1);
+            }}
+            className={cn(
+              'col-span-2 px-5 py-3.5 text-left transition-colors hover:bg-muted/40 sm:col-span-1',
+              statusFilter === 'pending_review' && 'bg-chart-4/10'
+            )}
+          >
+            <p className="text-xs text-muted-foreground">Menunggu Review Mentor</p>
+            <p className="mt-0.5 text-2xl font-bold tabular-nums text-chart-4">
+              {stats.pending_review}
+            </p>
+          </button>
+        </div>
+
+        {/* Per-Type Breakdown Bar (Clickable Quick Filter) */}
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-border bg-muted/20 px-4 py-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setTypeFilter('all');
+              setPage(1);
+            }}
+            className={cn(
+              'whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+              typeFilter === 'all'
+                ? 'bg-chart-3 text-white'
+                : 'bg-background text-muted-foreground border border-border hover:text-foreground'
+            )}
+          >
+            Semua Tipe <span className="ml-1 font-mono tabular-nums">{stats.total_questions}</span>
+          </button>
+          {QUESTION_TYPES.map((qt) => {
+            const count = stats.by_type?.[qt.value] ?? 0;
+            const active = typeFilter === qt.value;
+            return (
+              <button
+                key={qt.value}
+                type="button"
+                onClick={() => {
+                  setTypeFilter(active ? 'all' : qt.value);
+                  setPage(1);
+                }}
+                className={cn(
+                  'whitespace-nowrap rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+                  active
+                    ? 'border-chart-3 bg-chart-3 text-white'
+                    : 'border-border bg-background text-foreground hover:border-chart-3/50'
+                )}
+              >
+                {qt.shortLabel}{' '}
+                <span className={cn('ml-1 font-mono tabular-nums', active ? 'text-white/90' : 'text-muted-foreground')}>
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </Card>
+
+      {/* Active Filter Indicator */}
+      {activeFilterCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
+          <span>
+            Filter aktif: <strong className="text-foreground">{activeFilterCount}</strong> · Menampilkan{' '}
+            <strong className="tabular-nums text-foreground">{totalItems}</strong> soal
+            {tagFilter !== 'all' && (
+              <>
+                {' '}· Tag:{' '}
+                <strong className="text-chart-3">
+                  {questionTags.find((t) => String(t.id) === tagFilter)?.name || `#${tagFilter}`}
+                </strong>
+              </>
+            )}
+          </span>
+          <Button type="button" variant="ghost" size="sm" onClick={resetFilters} className="h-7 gap-1 text-xs">
+            <RotateCcw className="size-3" /> Reset Filter
+          </Button>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          {errorMsg}
+        </div>
+      )}
+
+      {/* List / Grid Content */}
+      {isLoading ? (
+        <div className="flex items-center justify-center rounded-xl border border-border bg-card py-16 text-sm text-muted-foreground">
+          <Loader2 className="mr-2 size-4 animate-spin text-chart-3" />
+          Memuat data Question Bank...
+        </div>
+      ) : questions.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-border bg-card px-6 py-16 text-center">
+          <ClipboardCheck className="mx-auto mb-3 size-8 text-muted-foreground/60" />
+          <h3 className="text-sm font-semibold text-foreground">Belum ada soal yang sesuai</h3>
+          <p className="mx-auto mt-1 max-w-md text-xs text-muted-foreground">
+            {activeFilterCount > 0
+              ? 'Coba ubah atau reset filter pencarian Anda.'
+              : 'Buat soal pertama melalui wizard 3 tahap dengan 7 format interaktif.'}
+          </p>
+          <div className="mt-4 flex justify-center gap-2">
+            {activeFilterCount > 0 && (
+              <Button type="button" variant="outline" size="sm" onClick={resetFilters}>
+                Reset Filter
               </Button>
-            </DialogFooter>
-          </form>
+            )}
+            <Button type="button" size="sm" onClick={() => openCreateWizard(null)} className="bg-chart-3 text-white hover:bg-chart-3/90">
+              <Plus className="mr-1.5 size-4" /> Tambah Question
+            </Button>
+          </div>
+        </div>
+      ) : viewMode === 'list' ? (
+        <Card className="overflow-hidden border-border">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[1040px] text-xs">
+              <thead className="border-b border-border bg-chart-3/10 font-semibold text-foreground">
+                <tr>
+                  <th className="w-10 px-3 py-3 text-center">
+                    <input
+                      type="checkbox"
+                      checked={questions.length > 0 && selectedIds.length === questions.length}
+                      onChange={toggleSelectAll}
+                      aria-label="Pilih semua soal"
+                    />
+                  </th>
+                  <th className="w-48 px-3 py-3 text-left">Context (Isi Saja)</th>
+                  <th className="min-w-[240px] px-3 py-3 text-left">Question</th>
+                  <th className="w-32 px-3 py-3 text-left">Type Question</th>
+                  <th className="w-36 px-3 py-3 text-left">Learning Topic</th>
+                  <th className="w-24 px-3 py-3 text-left">Level</th>
+                  <th className="w-36 px-3 py-3 text-left">Tag Question</th>
+                  <th className="w-24 px-3 py-3 text-right">Exam</th>
+                  <th className="w-40 px-3 py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border bg-card">
+                {questions.map((q) => {
+                  const statusMeta = STATUS_META[q.status] || STATUS_META.draft;
+                  const diffMeta = DIFFICULTY_META[q.difficulty] || DIFFICULTY_META.medium;
+                  return (
+                    <tr key={q.id} className="align-top transition-colors hover:bg-muted/35">
+                      <td className="px-3 py-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.includes(q.id)}
+                          onChange={() => toggleSelect(q.id)}
+                          aria-label={`Pilih soal ${q.id}`}
+                        />
+                      </td>
+                      {/* Context column: BODY ONLY (NO title) */}
+                      <td className="px-3 py-3 text-muted-foreground">
+                        {q.context_body ? (
+                          <p className="line-clamp-2 leading-relaxed">
+                            {stripMarkupPreview(q.context_body, 95)}
+                          </p>
+                        ) : (
+                          <span className="italic text-muted-foreground/60">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3">
+                        <button
+                          type="button"
+                          onClick={() => setDetailTarget(q)}
+                          className="text-left group"
+                        >
+                          <p className="line-clamp-2 text-[13px] font-medium leading-snug text-foreground group-hover:text-chart-3">
+                            {stripMarkupPreview(q.stem, 130)}
+                          </p>
+                        </button>
+                        <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
+                          <span className={cn('font-semibold', q.status === 'approved' ? 'text-chart-3' : q.status === 'pending_review' ? 'text-chart-4' : q.status === 'revision_needed' ? 'text-chart-5' : 'text-muted-foreground')}>
+                            {statusMeta.label}
+                          </span>
+                          <span>·</span>
+                          <span>{formatEstimateTime(q.estimated_seconds)}</span>
+                          {Number(q.points_rewarded) > 0 && (
+                            <>
+                              <span>·</span>
+                              <span className="text-chart-4 font-semibold">+{q.points_rewarded} poin</span>
+                            </>
+                          )}
+                        </p>
+                      </td>
+                      <td className="px-3 py-3 font-medium text-foreground">
+                        {QUESTION_TYPE_MAP[q.type]?.shortLabel || q.type}
+                      </td>
+                      <td className="px-3 py-3 text-muted-foreground">
+                        {q.learning_topic?.name || '-'}
+                      </td>
+                      <td className={cn('px-3 py-3 font-semibold', diffMeta.className)}>
+                        {diffMeta.label}
+                      </td>
+                      <td className="px-3 py-3">
+                        {q.tags && q.tags.length > 0 ? (
+                          <p className="text-muted-foreground">
+                            {q.tags.map((t, idx) => (
+                              <React.Fragment key={t.id}>
+                                {idx > 0 && <span className="mx-1">·</span>}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTagFilter(String(t.id));
+                                    setPage(1);
+                                  }}
+                                  className="hover:text-chart-3 hover:underline"
+                                >
+                                  {t.name}
+                                </button>
+                              </React.Fragment>
+                            ))}
+                          </p>
+                        ) : (
+                          <span className="text-muted-foreground/60">-</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-sm font-semibold tabular-nums text-foreground">
+                        {q.total_examination}
+                      </td>
+                      <td className="px-3 py-3">
+                        <div className="flex items-center justify-end gap-0.5">
+                          <Button type="button" variant="ghost" size="icon" className="size-7 hover:text-chart-2" onClick={() => setDetailTarget(q)} title="Lihat Simulasi & Detail">
+                            <Eye className="size-3.5" />
+                          </Button>
+                          <Button type="button" variant="ghost" size="icon" className="size-7 hover:text-foreground" onClick={() => openEditWizard(q)} title="Edit Soal">
+                            <Edit2 className="size-3.5" />
+                          </Button>
+                          {q.status === 'draft' && (
+                            <Button type="button" variant="ghost" size="icon" className="size-7 hover:text-chart-4" onClick={() => void handleSubmitReview(q)} title="Ajukan Review Mentor">
+                              <Send className="size-3.5" />
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-7 hover:text-chart-4"
+                            onClick={() => {
+                              setReviewTarget(q);
+                              setReviewAction('approve');
+                              setReviewPoints(q.points_rewarded || 10);
+                              setReviewNotes(q.review_notes || '');
+                            }}
+                            title="Review & Poin Mentor"
+                          >
+                            <Award className="size-3.5" />
+                          </Button>
+                          <Button type="button" variant="ghost" size="icon" className="size-7 hover:text-destructive" onClick={() => setDeleteTarget(q)} title="Hapus Soal">
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {questions.map((q) => {
+            const statusMeta = STATUS_META[q.status] || STATUS_META.draft;
+            const diffMeta = DIFFICULTY_META[q.difficulty] || DIFFICULTY_META.medium;
+            return (
+              <Card key={q.id} className="flex h-full flex-col justify-between border-border bg-card transition-colors hover:border-chart-3/60">
+                <button type="button" onClick={() => setDetailTarget(q)} className="flex-1 p-4 text-left">
+                  <p className="text-[11px] text-muted-foreground tabular-nums">
+                    {QUESTION_TYPE_MAP[q.type]?.shortLabel || q.type} ·{' '}
+                    <span className={cn('font-semibold', diffMeta.className)}>{diffMeta.label}</span> ·{' '}
+                    {q.total_examination} exam
+                  </p>
+                  {q.context_body && (
+                    <p className="mt-2 line-clamp-2 rounded bg-chart-2/5 px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
+                      {stripMarkupPreview(q.context_body, 110)}
+                    </p>
+                  )}
+                  <p className="mt-2 line-clamp-3 text-sm font-medium leading-snug text-foreground">
+                    {stripMarkupPreview(q.stem, 150)}
+                  </p>
+                  <p className="mt-2 text-[11px] text-muted-foreground">
+                    {q.learning_topic?.name || 'Tanpa Learning Topic'}
+                    {q.tags && q.tags.length > 0 ? ` · ${q.tags.map((t) => t.name).join(', ')}` : ''}
+                  </p>
+                </button>
+                <div className="flex items-center justify-between border-t border-border px-4 py-2.5">
+                  <span className={cn('text-[11px] font-semibold', q.status === 'approved' ? 'text-chart-3' : q.status === 'pending_review' ? 'text-chart-4' : q.status === 'revision_needed' ? 'text-chart-5' : 'text-muted-foreground')}>
+                    {statusMeta.label}
+                  </span>
+                  <div className="flex items-center gap-0.5">
+                    <Button type="button" variant="ghost" size="icon" className="size-8 hover:text-chart-2" onClick={() => setDetailTarget(q)} title="Detail & Simulasi">
+                      <Eye className="size-3.5" />
+                    </Button>
+                    <Button type="button" variant="ghost" size="icon" className="size-8" onClick={() => openEditWizard(q)} title="Edit">
+                      <Edit2 className="size-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-8 hover:text-chart-4"
+                      onClick={() => {
+                        setReviewTarget(q);
+                        setReviewAction('approve');
+                        setReviewPoints(q.points_rewarded || 10);
+                        setReviewNotes(q.review_notes || '');
+                      }}
+                      title="Review & Poin"
+                    >
+                      <Award className="size-3.5" />
+                    </Button>
+                    <Button type="button" variant="ghost" size="icon" className="size-8 hover:text-destructive" onClick={() => setDeleteTarget(q)} title="Hapus">
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Pagination */}
+      {totalItems > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-2.5 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2">
+            <span>Baris per halaman:</span>
+            <select
+              value={perPage}
+              onChange={(e) => {
+                setPerPage(Number(e.target.value));
+                setPage(1);
+              }}
+              className="h-7 rounded border border-input bg-background px-2 text-xs text-foreground"
+            >
+              {PAGE_SIZES.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <span className="tabular-nums">Total {totalItems} soal</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="tabular-nums">
+              Halaman {page} dari {totalPages}
+            </span>
+            <Button type="button" variant="outline" size="icon" className="size-7" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+              <ChevronLeft className="size-3.5" />
+            </Button>
+            <Button type="button" variant="outline" size="icon" className="size-7" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>
+              <ChevronRight className="size-3.5" />
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Bottom-Right Control Panel (chart-3) */}
+      <div className="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-2">
+        <AnimatePresence>
+          {panelOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: 12, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.96 }}
+              transition={{ duration: 0.16 }}
+              className="w-[310px] max-w-[calc(100vw-2.5rem)] space-y-2.5 rounded-xl border border-border bg-card p-4 shadow-xl"
+            >
+              <div className="flex items-center justify-between border-b border-border pb-2">
+                <span className="text-xs font-semibold text-foreground">Kontrol & Filter Question Bank</span>
+                <button type="button" onClick={() => setPanelOpen(false)} className="text-muted-foreground hover:text-foreground">
+                  <X className="size-4" />
+                </button>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setSearch(searchDraft);
+                  setPage(1);
+                }}
+                className="flex gap-1.5"
+              >
+                <Input
+                  value={searchDraft}
+                  onChange={(e) => setSearchDraft(e.target.value)}
+                  placeholder="Cari soal, wacana, atau tag..."
+                  className="h-8 flex-1 text-xs"
+                />
+                <Button type="submit" size="icon" className="size-8 bg-chart-3 text-white hover:bg-chart-3/90">
+                  <Search className="size-3.5" />
+                </Button>
+              </form>
+
+              <div className="space-y-2">
+                <Select value={typeFilter} onValueChange={(v) => { setTypeFilter(v); setPage(1); }}>
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue placeholder="Semua Tipe" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Semua Type Question</SelectItem>
+                    {QUESTION_TYPES.map((t) => (
+                      <SelectItem key={t.value} value={t.value}>
+                        {t.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <Select value={learningTopicFilter} onValueChange={(v) => { setLearningTopicFilter(v); setPage(1); }}>
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue placeholder="Semua Learning Topic" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Semua Learning Topic</SelectItem>
+                    {learningTopics.map((lt) => (
+                      <SelectItem key={lt.id} value={String(lt.id)}>
+                        {lt.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <Select value={tagFilter} onValueChange={(v) => { setTagFilter(v); setPage(1); }}>
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue placeholder="Semua Tag Question" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Semua Tag Question</SelectItem>
+                    {questionTags.map((tg) => (
+                      <SelectItem key={tg.id} value={String(tg.id)}>
+                        {tg.name} ({tg.questions_count ?? 0})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <Select value={difficultyFilter} onValueChange={(v) => { setDifficultyFilter(v); setPage(1); }}>
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue placeholder="Level" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">Semua Level</SelectItem>
+                      {Object.entries(DIFFICULTY_META).map(([k, m]) => (
+                        <SelectItem key={k} value={k}>
+                          {m.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select value={statusFilter} onValueChange={(v) => { setStatusFilter(v); setPage(1); }}>
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue placeholder="Status" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">Semua Status</SelectItem>
+                      {Object.entries(STATUS_META).map(([k, m]) => (
+                        <SelectItem key={k} value={k}>
+                          {m.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <Select value={contextFilter} onValueChange={(v) => { setContextFilter(v); setPage(1); }}>
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue placeholder="Filter Context" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Semua (Ber-Context & Mandiri)</SelectItem>
+                    <SelectItem value="none">Tanpa Context (Mandiri)</SelectItem>
+                    {contexts.map((c) => (
+                      <SelectItem key={c.id} value={String(c.id)}>
+                        {stripMarkupPreview(c.body_content, 48)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
+                <div className="flex items-center gap-1 rounded-md border border-border bg-muted/40 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('list')}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium',
+                      viewMode === 'list' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'
+                    )}
+                  >
+                    <List className="size-3.5" /> List
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('grid')}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium',
+                      viewMode === 'grid' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'
+                    )}
+                  >
+                    <LayoutGrid className="size-3.5" /> Grid
+                  </button>
+                </div>
+                <div className="flex items-center gap-1">
+                  <Button type="button" variant="outline" size="icon" className="size-8" onClick={() => void loadQuestions()} title="Muat ulang">
+                    <RefreshCw className="size-3.5" />
+                  </Button>
+                  <Button type="button" variant="outline" size="icon" className="size-8" onClick={resetFilters} title="Reset">
+                    <RotateCcw className="size-3.5" />
+                  </Button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="flex items-center gap-2 rounded-full border border-chart-3/40 bg-card p-1.5 shadow-lg">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => setViewMode((m) => (m === 'list' ? 'grid' : 'list'))}
+            className="size-9 rounded-full text-muted-foreground hover:text-foreground"
+            title="Ubah Grid / List"
+          >
+            {viewMode === 'list' ? <LayoutGrid className="size-4" /> : <List className="size-4" />}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => setPanelOpen((o) => !o)}
+            className={cn('size-9 rounded-full', panelOpen ? 'bg-chart-3/15 text-chart-3' : 'text-muted-foreground')}
+            title="Cari & Filter"
+          >
+            <SlidersHorizontal className="size-4" />
+          </Button>
+          <Button
+            type="button"
+            size="icon"
+            onClick={() => openCreateWizard(null)}
+            className="size-9 rounded-full bg-chart-3 text-white hover:bg-chart-3/90"
+            title="Tambah Question Baru"
+          >
+            <Plus className="size-4" />
+          </Button>
+        </div>
+      </div>
+
+      {/* Tag Question Manager Modal */}
+      <TaxonomyManagerDialog
+        open={isTagModalOpen}
+        onOpenChange={setIsTagModalOpen}
+        title="Kelola Tag Question"
+        description="Tag khusus soal (terpisah dari Topic Context). Tag yang masih dipakai soal tidak dapat dihapus."
+        itemLabel="Tag Question"
+        usageLabel="soal"
+        accent="chart-3"
+        items={questionTags}
+        getUsageCount={(item) => Number(item.questions_count || 0)}
+        onCreate={async (name) => {
+          await apiService.assessment.createQuestionTag({ name });
+          await Promise.all([loadReferenceData(), loadQuestions()]);
+        }}
+        onUpdate={async (id, name) => {
+          await apiService.assessment.updateQuestionTag(id, { name });
+          await Promise.all([loadReferenceData(), loadQuestions()]);
+        }}
+        onDelete={async (id) => {
+          await apiService.assessment.deleteQuestionTag(id);
+          await Promise.all([loadReferenceData(), loadQuestions()]);
+        }}
+      />
+
+      {/* Detail & Interactive Simulation Dialog */}
+      <Dialog open={Boolean(detailTarget)} onOpenChange={(o) => !o && setDetailTarget(null)}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+          {detailTarget && (
+            <>
+              <DialogHeader>
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  #{detailTarget.id} · {QUESTION_TYPE_MAP[detailTarget.type]?.label || detailTarget.type} ·{' '}
+                  {DIFFICULTY_META[detailTarget.difficulty]?.label} · {formatEstimateTime(detailTarget.estimated_seconds)} ·{' '}
+                  {detailTarget.total_examination} examination
+                </p>
+                <DialogTitle className="text-base font-bold text-foreground">
+                  Pratinjau & Simulasi Soal
+                </DialogTitle>
+              </DialogHeader>
+              <QuestionInteractivePreview
+                contextBody={detailTarget.context_body}
+                contextFormat={detailTarget.context_format || 'markdown'}
+                contextMediaUrl={detailTarget.context_media_url}
+                contextMediaType={detailTarget.context_media_type || 'text'}
+                type={detailTarget.type}
+                stem={detailTarget.stem}
+                stemFormat={detailTarget.stem_format}
+                payload={detailTarget.payload || {}}
+                answerKey={detailTarget.answer_key}
+                explanation={detailTarget.explanation}
+                explanationFormat={detailTarget.explanation_format}
+              />
+              {detailTarget.review_notes && (
+                <div className="rounded-lg border border-chart-4/40 bg-chart-4/10 p-3 text-xs text-foreground">
+                  <p className="font-semibold text-chart-4">Catatan Review Mentor</p>
+                  <p className="mt-1">{detailTarget.review_notes}</p>
+                </div>
+              )}
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setDetailTarget(null)}>
+                  Tutup
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    const t = detailTarget;
+                    setDetailTarget(null);
+                    openEditWizard(t);
+                  }}
+                  className="bg-chart-3 text-white hover:bg-chart-3/90"
+                >
+                  Edit Soal
+                </Button>
+              </DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
 
-      <Dialog open={isBankManagerOpen} onOpenChange={setIsBankManagerOpen}>
-        <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto border border-border bg-card">
+      {/* Single Review & Mentor Points Dialog */}
+      <Dialog open={Boolean(reviewTarget)} onOpenChange={(o) => !o && setReviewTarget(null)}>
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-base font-semibold text-foreground">Kelola Bank Soal</DialogTitle>
+            <DialogTitle>Review Soal & Poin Mentor</DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Tetapkan persetujuan beserta poin penghargaan mentor atau kembalikan soal untuk revisi.
+            </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            {bankManagerError && (
-              <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                {bankManagerError}
-              </p>
-            )}
-            {isManagingBanksLoading ? (
-              <p className="py-6 text-center text-sm text-muted-foreground">Memuat bank soal…</p>
-            ) : managedBanks.length === 0 ? (
-              <p className="py-6 text-center text-sm text-muted-foreground">Belum ada bank soal.</p>
-            ) : (
-              <div className="divide-y divide-border rounded-lg border border-border">
-                {managedBanks.map((bank) => (
-                  <div key={bank.id} className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-foreground">{bank.name}</p>
-                      <p className="text-xs text-muted-foreground">{bank.level.toUpperCase()} · {bank.subject}</p>
-                      {bank.row_status !== 1 && (
-                        <Badge variant="outline" className="mt-1 text-[10px]">Diarsipkan</Badge>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 gap-2">
-                      {bank.row_status === 1 ? (
-                        <>
-                          <Button type="button" size="sm" variant="outline" onClick={() => handleEditBank(bank)}>
-                            <Edit2 className="mr-1.5 size-3.5" />
-                            Edit
-                          </Button>
-                          <Button type="button" size="sm" variant="outline" onClick={() => handleArchiveBank(bank)}>
-                            <Archive className="mr-1.5 size-3.5" />
-                            Arsipkan
-                          </Button>
-                        </>
-                      ) : (
-                        <Button type="button" size="sm" variant="outline" onClick={() => handleRestoreBank(bank)}>
-                          <RotateCcw className="mr-1.5 size-3.5" />
-                          Pulihkan
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant={reviewAction === 'approve' ? 'default' : 'outline'}
+                onClick={() => setReviewAction('approve')}
+                className={cn(reviewAction === 'approve' && 'bg-chart-3 text-white hover:bg-chart-3/90')}
+              >
+                Setujui (Approve)
+              </Button>
+              <Button
+                type="button"
+                variant={reviewAction === 'reject' ? 'destructive' : 'outline'}
+                onClick={() => setReviewAction('reject')}
+              >
+                Minta Revisi
+              </Button>
+            </div>
+            {reviewAction === 'approve' && (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Poin Mentor</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  value={reviewPoints}
+                  onChange={(e) => setReviewPoints(Math.max(0, Number(e.target.value)))}
+                  className="tabular-nums"
+                />
               </div>
             )}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Catatan Review</Label>
+              <Textarea
+                value={reviewNotes}
+                onChange={(e) => setReviewNotes(e.target.value)}
+                rows={3}
+                placeholder="Tambahkan umpan balik kualitas soal atau alasan revisi..."
+              />
+            </div>
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setIsBankManagerOpen(false)}>Tutup</Button>
+            <Button type="button" variant="outline" onClick={() => setReviewTarget(null)}>
+              Batal
+            </Button>
+            <Button
+              type="button"
+              disabled={isSubmittingReview}
+              onClick={() => void handleSingleReview()}
+              className={cn(reviewAction === 'approve' ? 'bg-chart-3 text-white hover:bg-chart-3/90' : 'bg-destructive text-destructive-foreground')}
+            >
+              {isSubmittingReview && <Loader2 className="mr-2 size-4 animate-spin" />}
+              Simpan Keputusan
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Review Modal Dialog */}
-      <Dialog open={isReviewModalOpen} onOpenChange={setIsReviewModalOpen}>
-        <DialogContent className="sm:max-w-md border border-border bg-card">
+      {/* Bulk Review Dialog */}
+      <Dialog open={isBulkReviewOpen} onOpenChange={setIsBulkReviewOpen}>
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-base font-semibold text-foreground">
-              Review & Verifikasi Butir Soal #{selectedReviewQuestion?.id}
-            </DialogTitle>
+            <DialogTitle>Review Massal ({selectedIds.length} Soal)</DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Terapkan keputusan persetujuan atau revisi sekaligus pada semua soal yang dicentang.
+            </DialogDescription>
           </DialogHeader>
-
-          <form onSubmit={handleSubmitReviewDecision} className="space-y-4 py-2 text-xs">
-            <div className="p-3 rounded-lg bg-muted border border-border">
-              <div className="font-semibold text-muted-foreground text-[11px] mb-1">Pertanyaan:</div>
-              <p className="text-foreground line-clamp-3">{selectedReviewQuestion?.stem}</p>
-            </div>
-
-            <div className="space-y-2">
-              <Label className="text-xs font-semibold">Keputusan Review</Label>
-              <div className="grid grid-cols-2 gap-2">
-                <label
-                  className={`flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer transition-all ${
-                    reviewAction === 'approve'
-                      ? 'border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold'
-                      :'border-border hover:bg-muted text-muted-foreground'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="reviewAction"
-                    value="approve"
-                    checked={reviewAction === 'approve'}
-                    onChange={() => setReviewAction('approve')}
-                    className="sr-only"
-                  />
-                  <span>✓ Setujui (Approve)</span>
-                </label>
-
-                <label
-                  className={`flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer transition-all ${
-                    reviewAction === 'reject'
-                      ? 'border-rose-500 bg-rose-500/10 text-rose-600 dark:text-rose-400 font-semibold'
-                      :'border-border hover:bg-muted text-muted-foreground'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="reviewAction"
-                    value="reject"
-                    checked={reviewAction === 'reject'}
-                    onChange={() => setReviewAction('reject')}
-                    className="sr-only"
-                  />
-                  <span>✕ Minta Revisi (Reject)</span>
-                </label>
-              </div>
-            </div>
-
-            {reviewAction === 'approve' && (
-              <div className="space-y-1.5 p-3 rounded-lg bg-primary/5 border border-primary/20">
-                <Label htmlFor="rev-points" className="text-xs font-semibold text-primary">
-                  Reward Poin Mentor (Opsional)
-                </Label>
-                <Input
-                  id="rev-points"
-                  type="number"
-                  min="0"
-                  max="500"
-                  value={reviewPoints}
-                  onChange={(e) => setReviewPoints(Number(e.target.value))}
-                  placeholder="Jumlah poin reward (contoh: 10, 15, 25)"
-                  className="h-8 text-xs bg-background"
-                />
-                <p className="text-[10px] text-muted-foreground">
-                  Poin ini akan otomatis dikreditkan ke dompet poin mentor pembuat soal secara idempoten.
-                </p>
-              </div>
-            )}
-
-            <div className="space-y-1.5">
-              <Label htmlFor="rev-notes" className="text-xs font-semibold">
-                Catatan Evaluasi / Feedback Reviewer {reviewAction === 'reject' && <span className="text-destructive">*</span>}
-              </Label>
-              <Textarea
-                id="rev-notes"
-                value={reviewNotes}
-                onChange={(e) => setReviewNotes(e.target.value)}
-                placeholder={
-                  reviewAction === 'approve'
-                    ? 'Catatan apresiasi atau catatan kurikulum...'
-                    :'Tuliskan alasan penolakan dan bagian yang wajib direvisi oleh mentor...'
-                }
-                className="text-xs min-h-[80px]"
-                required={reviewAction === 'reject'}
-              />
-            </div>
-
-            <DialogFooter className="pt-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setIsReviewModalOpen(false)}>
-                Batal
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant={bulkAction === 'approve' ? 'default' : 'outline'}
+                onClick={() => setBulkAction('approve')}
+                className={cn(bulkAction === 'approve' && 'bg-chart-3 text-white hover:bg-chart-3/90')}
+              >
+                Setujui Semua
               </Button>
               <Button
-                type="submit"
-                size="sm"
-                disabled={isSubmittingReview}
-                className={
-                  reviewAction === 'approve'
-                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white font-semibold'
-                    :'bg-destructive hover:bg-destructive/90 text-destructive-foreground font-semibold'
-                }
+                type="button"
+                variant={bulkAction === 'reject' ? 'destructive' : 'outline'}
+                onClick={() => setBulkAction('reject')}
               >
-                {isSubmittingReview ? 'Memproses...' : reviewAction === 'approve' ? 'Konfirmasi Persetujuan' :'Kirim Catatan Revisi'}
+                Minta Revisi Semua
               </Button>
-            </DialogFooter>
-          </form>
+            </div>
+            {bulkAction === 'approve' && (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Poin Mentor per Soal</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  value={bulkPoints}
+                  onChange={(e) => setBulkPoints(Math.max(0, Number(e.target.value)))}
+                  className="tabular-nums"
+                />
+              </div>
+            )}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Catatan Review Massal</Label>
+              <Textarea
+                value={bulkNotes}
+                onChange={(e) => setBulkNotes(e.target.value)}
+                rows={3}
+                placeholder="Catatan singkat untuk semua soal terpilih..."
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setIsBulkReviewOpen(false)}>
+              Batal
+            </Button>
+            <Button
+              type="button"
+              disabled={isSubmittingReview}
+              onClick={() => void handleBulkReview()}
+              className="bg-chart-3 text-white hover:bg-chart-3/90"
+            >
+              {isSubmittingReview && <Loader2 className="mr-2 size-4 animate-spin" />}
+              Terapkan Review
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Confirm Dialog */}
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Hapus Question?</DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              {deleteTarget && deleteTarget.total_examination > 0
+                ? `Soal #${deleteTarget.id} sedang dipakai di ${deleteTarget.total_examination} paket ujian. Menghapusnya akan otomatis melepas soal dari paket tersebut.`
+                : `Soal #${deleteTarget?.id || ''} akan dihapus permanen.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDeleteTarget(null)}>
+              Batal
+            </Button>
+            <Button type="button" variant="destructive" disabled={isDeleting} onClick={() => void confirmDelete()}>
+              {isDeleting && <Loader2 className="mr-2 size-4 animate-spin" />}
+              Hapus
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

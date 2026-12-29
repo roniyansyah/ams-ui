@@ -26,6 +26,28 @@ export interface BatchDraft {
 
 export type ComponentContentType = 'file' | 'drive_or_pdf' | 'video_url' | 'text' | 'link';
 
+export interface AssessmentDeliveryRules {
+  blueprint_id?: number | null;
+  access_mode?: 'always_open' | 'scheduled_window';
+  starts_at?: string;
+  ends_at?: string;
+  max_attempts?: number;
+  attempt_reset_days?: number;
+  result_type?: 'pass_fail' | 'grade' | 'point' | 'score_only';
+  passing_score?: number;
+  grade_ranges?: Array<{ label: string; min: number; max: number }>;
+  reward_points?: number;
+  required_for_certificate?: boolean;
+  explanation_policy?: 'immediate' | 'after_window' | 'manual' | 'hidden';
+  security_checklist?: {
+    require_token?: boolean;
+    fullscreen?: boolean;
+    block_tab_switch?: boolean;
+    block_copy_paste?: boolean;
+    max_tab_switches?: number;
+  };
+}
+
 export interface ComponentContentConfig {
   content_type?: ComponentContentType;
   title?: string;
@@ -40,6 +62,7 @@ export interface ComponentContentConfig {
   duration_minutes?: number;
   is_published?: boolean;
   is_preview?: boolean;
+  delivery_rules?: AssessmentDeliveryRules;
 }
 
 export interface ProgramComponentDraft {

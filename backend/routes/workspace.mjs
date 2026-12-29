@@ -16,6 +16,12 @@ import {
   releaseBookingEscrow,
   settleBookingEscrowForSession,
 } from '../services/bookingService.mjs';
+import {
+  expandRecurringDates,
+  getIndonesianDayName,
+  normalizeSlotStatus,
+} from '../services/scheduleRecurrence.mjs';
+import { scoreSingleAttempt } from '../services/irtEngine.mjs';
 
 function hydrateAccess(db, access) {
   const program = db.programs.find((p) => p.id === access.program_id);
@@ -1340,22 +1346,57 @@ export function createWorkspaceRouter(db, auth) {
   });
 
   // ---- Mentor Teaching Available Time (self-service backed by db.availableTimes) ----
+  const MENTOR_LOCKED_STATUSES = new Set(['confirmed', 'in_progress', 'completed']);
+
   function resolveMentorForUser(user) {
     return db.mentors.find((m) => m.user_id === user.id) || db.mentors[0] || null;
   }
 
+  function resolveMentorProfileTopics(mentor) {
+    if (!mentor) return [];
+    const allTopics = Array.isArray(db.learningTopics) ? db.learningTopics : [];
+    const topicIds = Array.isArray(mentor.topic_ids) ? mentor.topic_ids.map(Number) : [];
+    if (topicIds.length > 0) {
+      const matched = allTopics
+        .filter((t) => topicIds.includes(Number(t.id)))
+        .map((t) => ({ id: t.id, name: t.name, code: t.code }));
+      if (matched.length > 0) return matched;
+    }
+    const raw = String(mentor.learning_topic || mentor.specialization || '').trim();
+    if (!raw) return [];
+    return raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((name, i) => ({ id: i + 1, name }));
+  }
+
   function hydrateAvailableSlot(slot) {
+    const mentor = db.mentors.find((m) => Number(m.id) === Number(slot.mentor_id)) || null;
+    const mentorBranch = mentor?.branch_id
+      ? db.branches.find((b) => Number(b.id) === Number(mentor.branch_id)) || null
+      : null;
     const branch = slot.branch_id
-      ? db.branches.find((b) => b.id === Number(slot.branch_id)) || null
-      : null;
+      ? db.branches.find((b) => Number(b.id) === Number(slot.branch_id)) || null
+      : mentorBranch;
     const room = slot.physical_room_id
-      ? db.physicalRooms.find((r) => r.id === Number(slot.physical_room_id)) || null
+      ? db.physicalRooms.find((r) => Number(r.id) === Number(slot.physical_room_id)) || null
       : null;
+    const dateStr = String(slot.date || '').slice(0, 10);
     return {
       ...slot,
-      branch: branch ? { id: branch.id, name: branch.name, code: branch.code } : null,
+      date: dateStr,
+      day_name: getIndonesianDayName(dateStr),
+      slot_status: normalizeSlotStatus(slot.slot_status, 'available'),
+      source_flow: slot.source_flow === 'mentor_to_admin' ? 'mentor_to_admin' : 'admin_to_mentor',
+      mentor_branch: mentorBranch
+        ? { id: mentorBranch.id, name: mentorBranch.name, code: mentorBranch.code, type: mentorBranch.type || 'Chapter' }
+        : null,
+      branch: branch
+        ? { id: branch.id, name: branch.name, code: branch.code, type: branch.type || 'Chapter' }
+        : null,
       physical_room: room
-        ? { id: room.id, name: room.name, code: room.code, branch_id: room.branch_id }
+        ? { id: room.id, name: room.room_name || room.name, room_name: room.room_name || room.name, code: room.code, branch_id: room.branch_id }
         : null,
     };
   }
@@ -1387,14 +1428,16 @@ export function createWorkspaceRouter(db, auth) {
       res,
       {
         slots: list,
-        branches: (db.branches || []).map((b) => ({ id: b.id, name: b.name, code: b.code })),
+        branches: (db.branches || []).map((b) => ({ id: b.id, name: b.name, code: b.code, type: b.type || 'Chapter' })),
         rooms: (db.physicalRooms || []).map((r) => ({
           id: r.id,
           branch_id: r.branch_id,
-          name: r.name,
+          name: r.room_name || r.name,
+          room_name: r.room_name || r.name,
           code: r.code,
           capacity: r.capacity,
         })),
+        learning_topics: resolveMentorProfileTopics(mentor),
         mentor_id: mentor?.id || null,
         mentor_name: mentor?.name || req.user.name,
       },
@@ -1407,16 +1450,17 @@ export function createWorkspaceRouter(db, auth) {
     if (!Array.isArray(db.availableTimes)) db.availableTimes = [];
 
     const mode = req.body?.mode === 'bulk' ? 'bulk' : 'single';
-    const topic = String(req.body?.learning_topic || '').trim() || 'Konsultasi / Mengajar Umum';
+    const mentorTopics = resolveMentorProfileTopics(mentor);
+    const topic = String(req.body?.learning_topic || '').trim() || mentorTopics[0]?.name || 'Konsultasi / Mengajar Umum';
     const teachingMode = ['ONLINE', 'OFFLINE', 'HYBRID'].includes(String(req.body?.teaching_mode || '').toUpperCase())
       ? String(req.body.teaching_mode).toUpperCase()
       : 'ONLINE';
-    const branchId = req.body?.branch_id ? Number(req.body.branch_id) : (req.user.branch_id || 1);
+    const branchId = req.body?.branch_id ? Number(req.body.branch_id) : (mentor?.branch_id || req.user.branch_id || 1);
     const roomId = req.body?.physical_room_id ? Number(req.body.physical_room_id) : null;
     const roomObj = roomId ? db.physicalRooms.find((r) => r.id === roomId) : null;
     const location =
       String(req.body?.location || '').trim() ||
-      (roomObj ? roomObj.name : teachingMode === 'ONLINE' ? 'Ruang Online (Zoom/Meet)' : 'Lokasi Cabang');
+      (roomObj ? (roomObj.room_name || roomObj.name) : teachingMode === 'ONLINE' ? 'Ruang Online (Zoom/Meet)' : 'Lokasi Cabang');
     const maxCapacity = Math.max(1, Number(req.body?.max_capacity) || 1);
     const notes = String(req.body?.notes || '').trim() || null;
     const feeMinRaw = req.body?.fee_min !== undefined && req.body?.fee_min !== '' ? Number(req.body.fee_min) : null;
@@ -1430,6 +1474,10 @@ export function createWorkspaceRouter(db, auth) {
     if (mode === 'bulk') {
       const startDateStr = String(req.body?.start_date || '').slice(0, 10);
       const endDateStr = String(req.body?.end_date || startDateStr).slice(0, 10);
+      const repeatType = ['daily', 'weekly', 'monthly'].includes(String(req.body?.repeat_type || '').toLowerCase())
+        ? String(req.body.repeat_type).toLowerCase()
+        : 'weekly';
+      const repeatInterval = Math.max(1, Math.min(36, Math.floor(Number(req.body?.repeat_interval) || 1)));
       const startMin = timeToMinutes(req.body?.start_time || '09:00');
       const endMin = timeToMinutes(req.body?.end_time || '15:00');
       const duration = Math.max(15, Math.min(360, Number(req.body?.duration_minutes) || 60));
@@ -1438,22 +1486,25 @@ export function createWorkspaceRouter(db, auth) {
         ? req.body.days_of_week.map(Number)
         : [1, 2, 3, 4, 5];
 
-      if (!startDateStr || !endDateStr || endMin <= startMin || allowedDays.length === 0) {
-        return fail(res, 'Pastikan rentang tanggal, hari, dan jam mulai–selesai valid.', 422);
+      if (!startDateStr || !endDateStr || endMin < startMin + duration) {
+        return fail(res, 'Pastikan rentang tanggal, durasi, dan jam mulai–selesai valid.', 422);
       }
 
-      const startDt = new Date(`${startDateStr}T00:00:00`);
-      const endDt = new Date(`${endDateStr}T00:00:00`);
-      if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime()) || endDt < startDt) {
-        return fail(res, 'Rentang tanggal tidak valid.', 422);
+      const dates = expandRecurringDates({
+        startDate: startDateStr,
+        endDate: endDateStr,
+        repeatType,
+        repeatInterval,
+        daysOfWeek: allowedDays,
+        maxDates: 120,
+      });
+      if (dates.length === 0) {
+        return fail(res, 'Tidak ada tanggal yang cocok dengan aturan pengulangan yang dipilih.', 422);
       }
 
-      const maxDays = 60;
-      let dayCount = 0;
-      for (let d = new Date(startDt); d <= endDt && dayCount < maxDays; d.setDate(d.getDate() + 1), dayCount += 1) {
-        if (!allowedDays.includes(d.getDay())) continue;
-        const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        for (let t = startMin; t + duration <= endMin; t += duration + breakMin) {
+      for (const dateKey of dates) {
+        if (createdSlots.length >= 120) break;
+        for (let t = startMin; t + duration <= endMin && createdSlots.length < 120; t += duration + breakMin) {
           const slot = {
             id: nextId(db.availableTimes),
             mentor_id: mentor?.id || 1,
@@ -1465,21 +1516,25 @@ export function createWorkspaceRouter(db, auth) {
             end_time: minutesToTime(t + duration),
             duration_minutes: duration,
             teaching_mode: teachingMode,
+            source_flow: 'mentor_to_admin',
+            repeat_type: repeatType,
+            repeat_interval: repeatInterval,
             max_capacity: maxCapacity,
             program_id: programId,
             fee_min: feeMin,
             fee_max: feeMax,
             fee_unit: feeUnit,
-            slot_status: 'available',
+            slot_status: 'pending',
             location,
             notes,
+            created_at: new Date().toISOString(),
           };
           db.availableTimes.push(slot);
           createdSlots.push(hydrateAvailableSlot(slot));
         }
       }
       if (createdSlots.length === 0) {
-        return fail(res, 'Tidak ada slot yang terbentuk dari kombinasi hari dan durasi tersebut.', 422);
+        return fail(res, 'Tidak ada slot yang terbentuk dari kombinasi pengulangan dan durasi tersebut.', 422);
       }
     } else {
       const dateStr = String(req.body?.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
@@ -1500,14 +1555,16 @@ export function createWorkspaceRouter(db, auth) {
         end_time: endTime,
         duration_minutes: duration,
         teaching_mode: teachingMode,
+        source_flow: 'mentor_to_admin',
         max_capacity: maxCapacity,
         program_id: programId,
         fee_min: feeMin,
         fee_max: feeMax,
         fee_unit: feeUnit,
-        slot_status: req.body?.slot_status === 'blocked' ? 'blocked' : 'available',
+        slot_status: 'pending',
         location,
         notes,
+        created_at: new Date().toISOString(),
       };
       db.availableTimes.push(slot);
       createdSlots.push(hydrateAvailableSlot(slot));
@@ -1516,7 +1573,7 @@ export function createWorkspaceRouter(db, auth) {
     return ok(
       res,
       { created: createdSlots, count: createdSlots.length },
-      `${createdSlots.length} slot waktu mengajar berhasil ditambahkan`,
+      `${createdSlots.length} slot waktu mengajar berhasil diajukan ke admin (Pending)`,
       201
     );
   });
@@ -1527,12 +1584,13 @@ export function createWorkspaceRouter(db, auth) {
       (s) => s.id === Number(req.params.id) && (!mentor || s.mentor_id === mentor.id)
     );
     if (!slot) return fail(res, 'Slot waktu tidak ditemukan.', 404);
-    if (slot.slot_status === 'booked') {
-      return fail(res, 'Slot yang sudah dipesan siswa tidak dapat diubah.', 422);
+    const currentStatus = normalizeSlotStatus(slot.slot_status, 'available');
+    if (MENTOR_LOCKED_STATUSES.has(currentStatus)) {
+      return fail(res, 'Slot yang sudah dikonfirmasi / berlangsung / selesai tidak dapat diubah.', 422);
     }
 
-    if (req.body?.slot_status === 'available' || req.body?.slot_status === 'blocked') {
-      slot.slot_status = req.body.slot_status;
+    if (req.body?.slot_status !== undefined) {
+      slot.slot_status = normalizeSlotStatus(req.body.slot_status, currentStatus);
     }
     if (typeof req.body?.learning_topic === 'string' && req.body.learning_topic.trim()) {
       slot.learning_topic = req.body.learning_topic.trim();
@@ -1542,11 +1600,14 @@ export function createWorkspaceRouter(db, auth) {
     }
     if (typeof req.body?.start_time === 'string') slot.start_time = req.body.start_time.slice(0, 5);
     if (typeof req.body?.end_time === 'string') slot.end_time = req.body.end_time.slice(0, 5);
+    const recalculated = timeToMinutes(slot.end_time) - timeToMinutes(slot.start_time);
+    if (recalculated > 0) slot.duration_minutes = recalculated;
     if (typeof req.body?.location === 'string') slot.location = req.body.location.trim();
     if (req.body?.notes !== undefined) slot.notes = String(req.body.notes || '').trim() || null;
     if (req.body?.fee_min !== undefined) slot.fee_min = req.body.fee_min === '' ? null : Number(req.body.fee_min);
     if (req.body?.fee_max !== undefined) slot.fee_max = req.body.fee_max === '' ? null : Number(req.body.fee_max);
     if (req.body?.fee_unit === 'PER_HOUR' || req.body?.fee_unit === 'PER_SESSION') slot.fee_unit = req.body.fee_unit;
+    slot.updated_at = new Date().toISOString();
 
     return ok(res, hydrateAvailableSlot(slot), 'Slot ketersediaan berhasil diperbarui');
   });
@@ -1557,8 +1618,9 @@ export function createWorkspaceRouter(db, auth) {
       (s) => s.id === Number(req.params.id) && (!mentor || s.mentor_id === mentor.id)
     );
     if (idx < 0) return fail(res, 'Slot waktu tidak ditemukan.', 404);
-    if (db.availableTimes[idx].slot_status === 'booked') {
-      return fail(res, 'Slot yang sudah dipesan siswa tidak dapat dihapus.', 422);
+    const currentStatus = normalizeSlotStatus(db.availableTimes[idx].slot_status, 'available');
+    if (MENTOR_LOCKED_STATUSES.has(currentStatus)) {
+      return fail(res, 'Slot yang sudah dikonfirmasi / berlangsung / selesai tidak dapat dihapus.', 422);
     }
     db.availableTimes.splice(idx, 1);
     return ok(res, null, 'Slot ketersediaan berhasil dihapus');
@@ -2044,6 +2106,22 @@ export function createWorkspaceRouter(db, auth) {
     const pkg = db.examPackages.find((p) => p.id === packageId);
     if (!pkg) return fail(res, 'Paket ujian tidak ditemukan', 404);
 
+    // Optional token check when token is provided or required by program delivery rules
+    const suppliedToken = String(req.body?.token_code || '').trim().toUpperCase();
+    const activeProg = pkg.program_id ? db.programs.find((pr) => Number(pr.id) === Number(pkg.program_id)) : null;
+    const requireToken = Boolean(req.body?.require_token) || Boolean(
+      activeProg?.components?.some((c) => c.configuration?.delivery_rules?.security_checklist?.require_token)
+    );
+    if (requireToken && !suppliedToken) {
+      return fail(res, 'Token ujian wajib dimasukkan sebelum memulai.', 422);
+    }
+    if (requireToken && suppliedToken) {
+      const validTok = (db.proctorTokens || []).find(
+        (t) => t.token_code?.toUpperCase() === suppliedToken && (!t.package_id || Number(t.package_id) === packageId)
+      );
+      if (!validTok) return fail(res, 'Token ujian tidak valid atau sudah kedaluwarsa.', 422);
+    }
+
     let attempt = db.examAttempts.find(
       (a) => a.user_id === req.user.id && a.package_id === packageId && !a.submitted_at
     );
@@ -2051,6 +2129,7 @@ export function createWorkspaceRouter(db, auth) {
       return ok(res, { session_id: attempt.session_id, attempt_id: attempt.id, restored: true }, 'Melanjutkan sesi ujian sebelumnya');
     }
 
+    const qIds = Array.isArray(pkg.question_ids) ? pkg.question_ids : [];
     attempt = {
       id: nextId(db.examAttempts),
       session_id: 1,
@@ -2059,10 +2138,17 @@ export function createWorkspaceRouter(db, auth) {
       user_id: req.user.id,
       started_at: new Date().toISOString(),
       submitted_at: null,
+      raw_score: 0,
+      final_score: null,
+      theta_estimate: null,
       score_total: null,
       passed: false,
+      is_published: false,
+      extra_time_seconds: 0,
+      tab_switch_count: 0,
+      paused_at: null,
       proctor_status: 'active',
-      answers: pkg.question_ids.map((qid, idx) => ({
+      answers: qIds.map((qid, idx) => ({
         id: idx + 1,
         question_id: qid,
         user_answer: null,
@@ -2080,23 +2166,87 @@ export function createWorkspaceRouter(db, auth) {
     );
     if (!attempt) return fail(res, 'Attempt ujian tidak ditemukan', 404);
     const pkg = db.examPackages.find((p) => p.id === attempt.package_id);
+    const sectionByQid = new Map();
+    (Array.isArray(pkg?.sections) ? pkg.sections : []).forEach((s, sIdx) => {
+      (Array.isArray(s.question_ids) ? s.question_ids : []).forEach((qid) => {
+        sectionByQid.set(Number(qid), {
+          section_id: s.id ?? sIdx + 1,
+          section_title: s.subject || `Sub-Tes ${sIdx + 1}`,
+          section_timer_minutes: s.section_timer_minutes ?? null,
+          transition_mode: s.transition_mode || 'direct_continuous',
+          break_duration_seconds: Number(s.break_duration_seconds || 0),
+        });
+      });
+    });
+
     const qList = (pkg?.question_ids || [])
       .map((qid, idx) => {
         const q = db.questions.find((x) => x.id === qid);
         if (!q) return null;
         const ans = attempt.answers.find((a) => a.question_id === qid);
+        const ctx = q.context_id ? (db.assessmentContexts || []).find((c) => Number(c.id) === Number(q.context_id)) : null;
+        const secMeta = sectionByQid.get(Number(qid)) || {
+          section_id: 1,
+          section_title: pkg?.name || 'Utama',
+          section_timer_minutes: null,
+          transition_mode: 'direct_continuous',
+          break_duration_seconds: 0,
+        };
         return {
           id: ans?.id || idx + 1,
           question_id: q.id,
-          type: 'mcq',
+          ...secMeta,
+          type: q.type || 'single_choice',
           stem: q.stem,
+          stem_format: q.stem_format || 'markdown',
+          // Dynamic link: expose body_content & media only (NO context title)
+          context_id: ctx ? ctx.id : null,
+          context_body: ctx ? ctx.body_content : null,
+          context_format: ctx ? (ctx.content_format || 'markdown') : null,
+          context_media_url: ctx ? (ctx.media_url || null) : null,
+          context_media_type: ctx ? (ctx.media_type || 'text') : null,
           options: q.options,
+          payload: q.payload || null,
           user_answer: ans?.user_answer || null,
           flagged: ans?.flagged || false,
         };
       })
       .filter(Boolean);
-    return ok(res, qList, 'Questions retrieved successfully');
+
+    const prog = pkg?.program_id ? db.programs.find((pr) => Number(pr.id) === Number(pkg.program_id)) : null;
+    const deliveryComp = (prog?.components || []).find((c) => c.configuration?.delivery_rules);
+    const deliveryRules = deliveryComp?.configuration?.delivery_rules || null;
+
+    return ok(res, qList, 'Questions retrieved successfully', 200, {
+      meta: {
+        package_id: pkg?.id,
+        package_name: pkg?.name || 'Ujian CBT',
+        visual_mode: pkg?.visual_mode || 'standard',
+        scoring_mode: pkg?.scoring_mode || 'same_weight',
+        duration_minutes: Number(pkg?.duration_minutes || 60),
+        timer_mode: pkg?.timer_mode || 'countdown',
+        enforce_section_timer: Boolean(pkg?.enforce_section_timer),
+        prevent_backtracking: Boolean(pkg?.prevent_backtracking),
+        randomize_option_order: Boolean(pkg?.randomize_option_order),
+        extra_time_seconds: Number(attempt.extra_time_seconds || 0),
+        proctor_status: attempt.proctor_status,
+        paused_at: attempt.paused_at || null,
+        security_checklist: deliveryRules?.security_checklist || {
+          require_token: false,
+          fullscreen_lock: false,
+          block_tab_switch: true,
+          disable_copy_paste: false,
+        },
+        sections: (pkg?.sections || []).map((s, idx) => ({
+          id: s.id ?? idx + 1,
+          subject: s.subject || `Sub-Tes ${idx + 1}`,
+          section_timer_minutes: s.section_timer_minutes ?? null,
+          transition_mode: s.transition_mode || 'direct_continuous',
+          break_duration_seconds: Number(s.break_duration_seconds || 0),
+          question_count: Array.isArray(s.question_ids) ? s.question_ids.length : 0,
+        })),
+      },
+    });
   });
 
   router.post('/exams/:attemptId/answers', auth.requireAuth, (req, res) => {
@@ -2109,7 +2259,8 @@ export function createWorkspaceRouter(db, auth) {
       ans = { id: nextId(attempt.answers), question_id: qid, user_answer: null, flagged: false };
       attempt.answers.push(ans);
     }
-    ans.user_answer = req.body?.answer ?? null;
+    if (req.body?.answer !== undefined) ans.user_answer = req.body.answer;
+    if (req.body?.flagged !== undefined) ans.flagged = Boolean(req.body.flagged);
     return ok(res, null, 'Answer saved');
   });
 
@@ -2117,40 +2268,69 @@ export function createWorkspaceRouter(db, auth) {
     const attempt = db.examAttempts.find((a) => a.id === Number(req.params.attemptId) && a.user_id === req.user.id);
     if (!attempt) return fail(res, 'Attempt tidak ditemukan', 404);
     const pkg = db.examPackages.find((p) => p.id === attempt.package_id);
-    const qIds = pkg?.question_ids || [];
-    let correct = 0;
-    for (const qid of qIds) {
-      const q = db.questions.find((x) => x.id === qid);
-      const ans = attempt.answers.find((a) => a.question_id === qid);
-      if (!q || !ans?.user_answer) continue;
-      if (Array.isArray(q.correct_answer)) {
-        if (q.correct_answer.includes(ans.user_answer)) correct += 1;
-      } else if (String(q.correct_answer).toUpperCase() === String(ans.user_answer).toUpperCase()) {
-        correct += 1;
-      }
-    }
-    const score = qIds.length > 0 ? Math.round((correct / qIds.length) * 100) : 0;
-    attempt.score_total = score;
-    attempt.passed = score >= (pkg?.passing_grade || 60);
+    if (!pkg) return fail(res, 'Paket tidak ditemukan', 404);
+
+    const questionsById = new Map(db.questions.map((q) => [Number(q.id), q]));
+    const scored = scoreSingleAttempt({
+      packageRecord: pkg,
+      answers: attempt.answers,
+      questionsById,
+      droppedMap: db.droppedQuestions,
+    });
+
+    // Save binary/weighted matrix rows into examItemResponses for post-exam IRT/CTT
+    db.examItemResponses = (db.examItemResponses || []).filter((r) => r.attempt_id !== attempt.id);
+    scored.matrix_rows.forEach((mr) => {
+      db.examItemResponses.push({
+        id: nextId(db.examItemResponses),
+        attempt_id: attempt.id,
+        package_id: pkg.id,
+        user_id: attempt.user_id,
+        ...mr,
+      });
+    });
+
+    const isIrtPending = scored.scoring_mode === 'irt_classical' && !pkg.results_published_at;
+    const passingGrade = Number(pkg.passing_grade ?? 60);
+    attempt.raw_score = scored.raw_score;
+    attempt.final_score = isIrtPending ? null : scored.weighted_score;
+    attempt.score_total = isIrtPending ? scored.raw_score : scored.percentage;
+    attempt.section_breakdown = scored.section_breakdown;
+    attempt.passed = scored.percentage >= passingGrade;
+    attempt.is_published = !isIrtPending;
     attempt.proctor_status = 'completed';
     attempt.submitted_at = new Date().toISOString();
 
-    if (attempt.passed) {
+    const rewardPoints = attempt.passed ? 50 : 0;
+    if (rewardPoints > 0) {
       const acc = ensurePointAccount(db, req.user.id);
-      acc.balance += 50;
-      acc.total_earned += 50;
+      acc.balance += rewardPoints;
+      acc.total_earned += rewardPoints;
       db.pointTransactions.unshift({
         id: nextId(db.pointTransactions),
         user_id: req.user.id,
         type: 'earn',
-        amount: 50,
+        amount: rewardPoints,
         balance_after: acc.balance,
         source_type: 'cbt_pass',
         description: `Reward kelulusan ${pkg?.name || 'Ujian CBT'}`,
         created_at: attempt.submitted_at,
       });
     }
-    return ok(res, { score, submitted_at: attempt.submitted_at }, 'Exam submitted successfully');
+    return ok(
+      res,
+      {
+        score: attempt.score_total,
+        raw_score: attempt.raw_score,
+        percentage: scored.percentage,
+        passed: attempt.passed,
+        is_irt_pending: isIrtPending,
+        reward_points: rewardPoints,
+        section_breakdown: scored.section_breakdown,
+        submitted_at: attempt.submitted_at,
+      },
+      'Exam submitted successfully'
+    );
   });
 
   router.get('/exams/:attemptId/result', auth.requireAuth, (req, res) => {
@@ -2160,13 +2340,57 @@ export function createWorkspaceRouter(db, auth) {
     if (!attempt) return fail(res, 'Attempt tidak ditemukan', 404);
     if (!attempt.submitted_at) return fail(res, 'Exam not yet submitted', 422);
     const pkg = db.examPackages.find((p) => p.id === attempt.package_id);
+    const prog = pkg?.program_id ? db.programs.find((pr) => Number(pr.id) === Number(pkg.program_id)) : null;
+    const deliveryRules = (prog?.components || []).find((c) => c.configuration?.delivery_rules)?.configuration?.delivery_rules || {};
+    const explanationPolicy = deliveryRules.explanation_policy || 'after_submit';
+    const isPublished = Boolean(attempt.is_published || pkg?.results_published_at || pkg?.scoring_mode !== 'irt_classical');
+    const canShowReview =
+      explanationPolicy === 'after_submit' ||
+      (explanationPolicy === 'after_program_ends' && isPublished);
+
+    const questionsById = new Map(db.questions.map((q) => [Number(q.id), q]));
+    const computed = scoreSingleAttempt({
+      packageRecord: pkg || { id: 0, question_ids: [] },
+      answers: attempt.answers,
+      questionsById,
+      droppedMap: db.droppedQuestions,
+    });
+
+    const review = canShowReview
+      ? (attempt.answers || []).map((a) => {
+          const q = questionsById.get(Number(a.question_id));
+          const topic = q?.learning_topic_id ? db.learningTopics.find((t) => Number(t.id) === Number(q.learning_topic_id)) : null;
+          return {
+            question_id: a.question_id,
+            stem: q?.stem || '',
+            user_answer: a.user_answer,
+            correct_answer: q?.answer_key ?? q?.correct_answer ?? null,
+            explanation: q?.explanation || q?.pembahasan || null,
+            learning_topic: topic?.name || null,
+          };
+        })
+      : [];
+
     return ok(
       res,
       {
         attempt_id: attempt.id,
         package_id: attempt.package_id,
         package_name: pkg?.name || 'Ujian CBT',
-        score_total: attempt.score_total ?? 0,
+        scoring_mode: pkg?.scoring_mode || 'same_weight',
+        irt_model: pkg?.irt_config?.model || null,
+        output_scale: pkg?.irt_config?.output_scale || '0_100',
+        raw_score: attempt.raw_score ?? computed.raw_score,
+        final_score: attempt.final_score ?? attempt.score_total ?? computed.percentage,
+        score_total: isPublished ? (attempt.final_score ?? attempt.score_total ?? computed.percentage) : (attempt.raw_score ?? computed.raw_score),
+        percentage: computed.percentage,
+        passing_grade: Number(pkg?.passing_grade ?? 60),
+        passed: Boolean(attempt.passed),
+        is_published: isPublished,
+        reward_points: attempt.passed ? (deliveryRules.reward_points ?? 50) : 0,
+        explanation_policy: explanationPolicy,
+        section_breakdown: attempt.section_breakdown || computed.section_breakdown,
+        review,
         submitted_at: attempt.submitted_at,
       },
       'Exam result retrieved'
@@ -2177,7 +2401,7 @@ export function createWorkspaceRouter(db, auth) {
     const attempt = db.examAttempts.find((a) => a.id === Number(req.params.attemptId) && a.user_id === req.user.id);
     if (!attempt) return fail(res, 'Attempt tidak ditemukan', 404);
     const eventType = String(req.body?.type || 'info');
-    const severity = ['visibility_hidden', 'multi_tab_detected', 'fullscreen_exit'].includes(eventType) ? 'warning' : 'info';
+    const severity = ['visibility_hidden', 'window_blur', 'tab_switch', 'multi_tab_detected', 'fullscreen_exit'].includes(eventType) ? 'warning' : 'info';
     const log = {
       id: nextId(attempt.proctor_logs || []),
       event_type: eventType,
@@ -2189,6 +2413,7 @@ export function createWorkspaceRouter(db, auth) {
     attempt.proctor_logs.unshift(log);
     if (severity === 'warning') {
       const pkg = db.examPackages.find((p) => p.id === attempt.package_id);
+      attempt.tab_switch_count = Number(attempt.tab_switch_count || 0) + 1;
       attempt.proctor_status = 'warned';
       db.proctorIncidents.unshift({
         id: nextId(db.proctorIncidents),
@@ -2201,11 +2426,122 @@ export function createWorkspaceRouter(db, auth) {
         created_at: log.created_at,
       });
     }
-    return ok(res, log, 'Event logged');
+    return ok(res, { ...log, tab_switch_count: attempt.tab_switch_count || 0 }, 'Event logged');
   });
 
-  router.post('/exams/:attemptId/heartbeat', auth.requireAuth, (_req, res) => {
-    return ok(res, { alive: true, timestamp: new Date().toISOString() }, 'Heartbeat OK');
+  router.post('/exams/:attemptId/heartbeat', auth.requireAuth, (req, res) => {
+    const attempt = db.examAttempts.find((a) => a.id === Number(req.params.attemptId) && a.user_id === req.user.id);
+    return ok(
+      res,
+      {
+        alive: true,
+        proctor_status: attempt?.proctor_status || 'active',
+        paused_at: attempt?.paused_at || null,
+        extra_time_seconds: Number(attempt?.extra_time_seconds || 0),
+        timestamp: new Date().toISOString(),
+      },
+      'Heartbeat OK'
+    );
+  });
+
+  // ---- Student Forum (WA Group Links), Invite Code Redeem, Mentor Links & Smart Booking ----
+  router.get('/workspace/forums', auth.requireAuth, (req, res) => {
+    const items = (db.forumItems || [])
+      .filter((f) => Number(f.student_id) === Number(req.user.id) || userIsAdmin(req.user))
+      .map((f) => {
+        const prog = db.programs.find((p) => Number(p.id) === Number(f.program_id));
+        return { ...f, program: prog ? { id: prog.id, name: prog.name } : null };
+      });
+    return ok(res, items, 'Forum links retrieved');
+  });
+
+  router.post('/workspace/participants/redeem-invite', auth.requireAuth, (req, res) => {
+    const code = String(req.body?.invitation_code || '').trim().toUpperCase();
+    if (!code) return fail(res, 'Kode invitasi wajib diisi.', 422);
+    const leader = (db.programParticipants || []).find(
+      (p) => p.group_role === 'leader' && String(p.invitation_code || '').toUpperCase() === code
+    );
+    if (!leader) return fail(res, 'Kode invitasi tidak ditemukan.', 404);
+    let myRecord = (db.programParticipants || []).find(
+      (p) => Number(p.student_id) === Number(req.user.id) && Number(p.program_id) === Number(leader.program_id)
+    );
+    if (!myRecord) {
+      myRecord = {
+        id: nextId(db.programParticipants),
+        enrollment_id: null,
+        transaction_id: null,
+        program_id: leader.program_id,
+        batch_name: leader.batch_name,
+        max_enrolled_limit: leader.max_enrolled_limit,
+        student_id: req.user.id,
+        enrollment_type: 'double',
+        group_role: 'member',
+        paired_with_participant_id: leader.id,
+        invitation_code: code,
+        invite_redeemed_at: new Date().toISOString(),
+        match_method: 'invitation_code',
+        access_lifetime_type: leader.access_lifetime_type,
+        access_expires_at: leader.access_expires_at,
+        materials_unlocked: true,
+        notes: 'Otomatis terhubung via kode invitasi.',
+        created_at: new Date().toISOString(),
+      };
+      db.programParticipants.unshift(myRecord);
+    } else {
+      myRecord.paired_with_participant_id = leader.id;
+      myRecord.invitation_code = code;
+      myRecord.invite_redeemed_at = new Date().toISOString();
+      myRecord.materials_unlocked = true;
+    }
+    leader.paired_with_participant_id = myRecord.id;
+    return ok(res, myRecord, 'Kode invitasi berhasil! Akses materi program sudah dibuka.');
+  });
+
+  router.get('/workspace/mentor/links', auth.requireAuth, (req, res) => {
+    const programId = req.query.program_id ? Number(req.query.program_id) : null;
+    let list = db.externalLinks || [];
+    if (programId) list = list.filter((l) => !l.program_id || Number(l.program_id) === programId);
+    return ok(res, list, 'Mentor links retrieved');
+  });
+
+  router.post('/workspace/mentor/links', auth.requireAuth, (req, res) => {
+    if (!userIsMentor(req.user) && !userIsAdmin(req.user)) {
+      return fail(res, 'Hanya mentor atau admin yang dapat menambahkan link kelas.', 403);
+    }
+    const title = String(req.body?.title || '').trim();
+    const targetUrl = String(req.body?.target_url || req.body?.url || '').trim();
+    if (!title || !targetUrl) return fail(res, 'Judul dan URL wajib diisi.', 422);
+    const link = {
+      id: nextId(db.externalLinks),
+      program_id: req.body?.program_id ? Number(req.body.program_id) : null,
+      mentor_id: req.user.id,
+      title,
+      target_url: targetUrl,
+      url: targetUrl,
+      description: String(req.body?.description || '').trim(),
+      category: 'mentor_resource',
+      is_open_new_tab: req.body?.is_open_new_tab !== false,
+      is_locked_by_installment: Boolean(req.body?.is_locked_by_installment),
+      visible_to_students: true,
+      sort_order: Number(req.body?.sort_order || 1),
+    };
+    db.externalLinks.unshift(link);
+    return ok(res, link, 'Link mentor berhasil dibagikan ke siswa', 201);
+  });
+
+  router.get('/workspace/smart-booking/slots', auth.requireAuth, (req, res) => {
+    const branchId = req.query.branch_id ? Number(req.query.branch_id) : (req.user.branch_id || null);
+    let slots = (db.availableTimes || []).filter((s) => normalizeSlotStatus(s.status) === 'available');
+    // Smart Booking: Same Branch Filtering
+    if (branchId && req.query.same_branch !== 'false') {
+      slots = slots.filter((s) => Number(s.branch_id) === Number(branchId));
+    }
+    if (req.query.mentor_id) slots = slots.filter((s) => Number(s.mentor_id) === Number(req.query.mentor_id));
+    if (req.query.learning_topic) {
+      const q = String(req.query.learning_topic).toLowerCase();
+      slots = slots.filter((s) => String(s.learning_topic || '').toLowerCase().includes(q));
+    }
+    return ok(res, slots, 'Smart booking slots retrieved');
   });
 
   return router;

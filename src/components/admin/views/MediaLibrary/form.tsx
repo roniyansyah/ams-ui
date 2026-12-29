@@ -1,11 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  Cloud,
   FileText,
   FileUp,
   FolderOpen,
+  Link2,
   Loader2,
   X,
   CheckCircle2,
@@ -15,10 +15,14 @@ import {
   Music,
   Image as ImageIcon,
   Archive,
+  Clock,
+  Download,
+  EyeOff,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { Switch } from '@/components/ui/switch';
 import { apiClient } from '@/lib/api';
 import { alertActions } from '@/store/useAlertStore';
 import { getErrorMessage } from '@/lib/get-error-message';
@@ -31,6 +35,8 @@ export interface MediaLibraryFormProps {
   onCancel?: () => void;
   initialProgramId?: number | string;
   initialFolder?: string;
+  editingAsset?: MediaAsset | null;
+  topics?: Array<{ id: number; name: string; code?: string }>;
   className?: string;
 }
 
@@ -41,7 +47,15 @@ const COMMON_FOLDERS = [
   'slides',
   'videos',
   'audio',
-  'exams',
+  'links',
+];
+
+const MEDIA_TYPES = [
+  { value: 'pdf', label: 'Document PDF' },
+  { value: 'video_embed', label: 'Video / Embedded Player' },
+  { value: 'audio', label: 'Audio Pembelajaran' },
+  { value: 'external_link', label: 'External Link / URL' },
+  { value: 'document', label: 'Dokumen Office / Lainnya' },
 ];
 
 export function MediaLibraryForm({
@@ -49,84 +63,151 @@ export function MediaLibraryForm({
   onCancel,
   initialProgramId,
   initialFolder = 'materials',
+  editingAsset = null,
+  topics: propTopics,
   className = '',
 }: MediaLibraryFormProps) {
   const { adminPrograms } = useSalesStore();
+  const isEditing = Boolean(editingAsset);
+
+  const [mode, setMode] = useState<'upload' | 'link'>(
+    editingAsset?.storage_disk === 'external' || editingAsset?.media_type === 'external_link' || editingAsset?.media_type === 'video_embed'
+      ? 'link'
+      : 'upload'
+  );
+  const [topics, setTopics] = useState<Array<{ id: number; name: string; code?: string }>>(propTopics ?? []);
 
   const [file, setFile] = useState<File | null>(null);
-  const [programId, setProgramId] = useState<string>(
-    initialProgramId !== undefined && initialProgramId !== null ? String(initialProgramId) : ''
+  const [title, setTitle] = useState(editingAsset?.title || editingAsset?.original_name || '');
+  const [mediaType, setMediaType] = useState(editingAsset?.media_type || 'pdf');
+  const [sourceUrl, setSourceUrl] = useState(editingAsset?.source_url || editingAsset?.view_url || '');
+  const [estimatedMinutes, setEstimatedMinutes] = useState<string>(
+    editingAsset?.estimated_seconds ? String(Math.round(editingAsset.estimated_seconds / 60)) : '10'
   );
-  const [folder, setFolder] = useState(initialFolder);
-  const [reason, setReason] = useState('Mengunggah materi pembelajaran baru ke Cloudflare Media Library');
+  const [learningTopicId, setLearningTopicId] = useState<string>(
+    editingAsset?.learning_topic_id ? String(editingAsset.learning_topic_id) : ''
+  );
+  const [isDownloadable, setIsDownloadable] = useState<boolean>(
+    editingAsset?.is_downloadable !== undefined ? Boolean(editingAsset.is_downloadable) : true
+  );
+  const [programId, setProgramId] = useState<string>(
+    editingAsset?.program_id !== undefined && editingAsset?.program_id !== null
+      ? String(editingAsset.program_id)
+      : initialProgramId !== undefined && initialProgramId !== null
+        ? String(initialProgramId)
+        : ''
+  );
+  const [folder, setFolder] = useState(editingAsset?.folder || initialFolder);
+  const [reason, setReason] = useState('Mengunggah materi pembelajaran baru ke Media Library');
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
 
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragOver(true);
-  };
-
-  const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragOver(false);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragOver(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      setFile(e.dataTransfer.files[0]);
+  useEffect(() => {
+    if (propTopics && propTopics.length > 0) {
+      setTopics(propTopics);
+      return;
     }
+    apiClient.learning.topics
+      .list()
+      .then((res) => setTopics(res?.data ?? []))
+      .catch(() => setTopics([]));
+  }, [propTopics]);
+
+  const handleFileSelect = (nextFile: File) => {
+    setFile(nextFile);
+    if (!title.trim()) {
+      setTitle(nextFile.name.replace(/\.[^.]+$/, ''));
+    }
+    const ext = nextFile.name.split('.').pop()?.toLowerCase() || '';
+    if (['mp4', 'webm', 'mov', 'mkv'].includes(ext)) setMediaType('video_embed');
+    else if (['mp3', 'wav', 'm4a', 'ogg'].includes(ext)) setMediaType('audio');
+    else if (ext === 'pdf') setMediaType('pdf');
+    else setMediaType('document');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const estimatedSeconds = Math.max(0, Math.round((Number(estimatedMinutes) || 0) * 60));
+
+    if (isEditing && editingAsset) {
+      setUploading(true);
+      try {
+        const res = await apiClient.admin.mediaLibrary.update(editingAsset.id, {
+          title: title.trim() || editingAsset.original_name,
+          media_type: mediaType,
+          source_url: sourceUrl.trim() || undefined,
+          learning_topic_id: learningTopicId ? Number(learningTopicId) : null,
+          program_id: programId ? Number(programId) : null,
+          folder: folder.trim() || 'materials',
+          estimated_seconds: estimatedSeconds,
+          is_downloadable: isDownloadable,
+        });
+        alertActions.success('Metadata Diperbarui', 'Informasi aset media berhasil disimpan.');
+        onSuccess?.(res.data);
+      } catch (err) {
+        alertActions.error('Gagal Memperbarui', getErrorMessage(err, 'Metadata media tidak dapat disimpan.'));
+      } finally {
+        setUploading(false);
+      }
+      return;
+    }
+
+    if (mode === 'link') {
+      if (!title.trim() || !sourceUrl.trim()) {
+        alertActions.error('Data belum lengkap', 'Judul dan URL sumber wajib diisi.');
+        return;
+      }
+      setUploading(true);
+      try {
+        const res = await apiClient.admin.mediaLibrary.addLink({
+          title: title.trim(),
+          media_type: mediaType === 'pdf' ? 'external_link' : mediaType,
+          source_url: sourceUrl.trim(),
+          estimated_seconds: estimatedSeconds,
+          learning_topic_id: learningTopicId ? Number(learningTopicId) : null,
+          program_id: programId ? Number(programId) : null,
+          folder: folder.trim() || 'links',
+          is_downloadable: isDownloadable,
+        });
+        alertActions.success('Tautan Ditambahkan', `${title.trim()} siap digunakan di Program.`);
+        onSuccess?.(res.data);
+      } catch (err) {
+        alertActions.error('Gagal Menambahkan Tautan', getErrorMessage(err, 'URL media tidak dapat disimpan.'));
+      } finally {
+        setUploading(false);
+      }
+      return;
+    }
+
     if (!file) {
       alertActions.error('Berkas diperlukan', 'Silakan pilih berkas yang ingin diunggah.');
       return;
     }
-
-    if (!reason.trim()) {
-      alertActions.error('Alasan diperlukan', 'Mohon isi catatan alasan pengunggahan untuk audit log.');
-      return;
-    }
-
     setUploading(true);
     setUploadProgress(0);
     try {
       const response = await apiClient.admin.mediaLibrary.upload(
         file,
         {
+          title: title.trim() || file.name,
+          media_type: mediaType,
+          learning_topic_id: learningTopicId ? Number(learningTopicId) : null,
+          estimated_seconds: estimatedSeconds,
+          is_downloadable: isDownloadable,
           program_id: programId ? Number(programId) : undefined,
           folder: folder.trim() || 'materials',
-          reason: reason.trim() || 'Mengunggah berkas media pembelajaran ke Cloud',
+          reason: reason.trim() || 'Mengunggah berkas media pembelajaran',
         },
         (percent) => setUploadProgress(percent)
       );
-
-      if (!response.data) {
-        throw new Error('Respons upload tidak mengembalikan data media.');
-      }
-
-      alertActions.success(
-        'Unggah Berhasil',
-        `${file.name} berhasil disimpan di Cloud Storage & Edge CDN.`
-      );
-
-      if (onSuccess) {
-        onSuccess(response.data);
-      }
-
-      // Reset
+      if (!response.data) throw new Error('Respons upload tidak mengembalikan data media.');
+      alertActions.success('Unggah Berhasil', `${title.trim() || file.name} berhasil disimpan.`);
+      onSuccess?.(response.data);
       setFile(null);
       setUploadProgress(null);
     } catch (err) {
-      alertActions.error(
-        'Gagal Mengunggah Berkas',
-        getErrorMessage(err, 'Terjadi kendala saat menyimpan berkas ke Cloudflare Storage.')
-      );
+      alertActions.error('Gagal Mengunggah Berkas', getErrorMessage(err, 'Berkas gagal disimpan.'));
     } finally {
       setUploading(false);
     }
@@ -134,191 +215,263 @@ export function MediaLibraryForm({
 
   const getFileIcon = (fileName: string) => {
     const ext = fileName.split('.').pop()?.toLowerCase() || '';
-    if (['mp4', 'webm', 'mov', 'mkv'].includes(ext)) {
-      return <Video className="size-8 text-purple-500" />;
-    }
-    if (['mp3', 'wav', 'm4a', 'ogg'].includes(ext)) {
-      return <Music className="size-8 text-amber-500" />;
-    }
-    if (['png', 'jpg', 'jpeg', 'webp', 'svg', 'gif'].includes(ext)) {
-      return <ImageIcon className="size-8 text-emerald-500" />;
-    }
-    if (['pdf'].includes(ext)) {
-      return <FileText className="size-8 text-red-500" />;
-    }
-    if (['xlsx', 'xls', 'csv'].includes(ext)) {
-      return <FileSpreadsheet className="size-8 text-emerald-600" />;
-    }
-    if (['pptx', 'ppt'].includes(ext)) {
-      return <Presentation className="size-8 text-amber-600" />;
-    }
-    if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) {
-      return <Archive className="size-8 text-indigo-500" />;
-    }
-    return <FileText className="size-8 text-primary" />;
+    if (['mp4', 'webm', 'mov', 'mkv'].includes(ext)) return <Video className="size-7 text-chart-3" />;
+    if (['mp3', 'wav', 'm4a', 'ogg'].includes(ext)) return <Music className="size-7 text-chart-4" />;
+    if (['png', 'jpg', 'jpeg', 'webp', 'svg', 'gif'].includes(ext)) return <ImageIcon className="size-7 text-chart-2" />;
+    if (ext === 'pdf') return <FileText className="size-7 text-destructive" />;
+    if (['xlsx', 'xls', 'csv'].includes(ext)) return <FileSpreadsheet className="size-7 text-chart-2" />;
+    if (['pptx', 'ppt'].includes(ext)) return <Presentation className="size-7 text-chart-4" />;
+    if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) return <Archive className="size-7 text-chart-5" />;
+    return <FileText className="size-7 text-chart-2" />;
   };
 
   return (
     <form
       onSubmit={handleSubmit}
-      className={`relative rounded-xl border border-border bg-card p-5 sm:p-7 dark:border-border dark:bg-card ${className}`}
+      className={`relative rounded-xl border border-border bg-card p-5 sm:p-6 ${className}`}
     >
-      {/* Top Header / Title */}
-      <div className="flex items-center justify-between pb-5 border-b border-border">
+      <div className="flex items-center justify-between gap-3 border-b border-border pb-4">
         <div className="flex items-center gap-3">
-          <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary dark:bg-primary/20 shrink-0">
-            <FileUp className="size-5" />
+          <div className="flex size-10 items-center justify-center rounded-lg bg-chart-2/15 text-chart-2 shrink-0">
+            {mode === 'link' && !isEditing ? <Link2 className="size-5" /> : <FileUp className="size-5" />}
           </div>
           <div>
             <h3 className="text-base font-bold text-foreground">
-              Formulir Unggah Media Library
+              {isEditing ? 'Edit Metadata Media' : 'Tambah Aset Media Library'}
             </h3>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Unggah materi pembelajaran digital langsung ke penyimpanan Cloud Storage & Edge CDN global.
+            <p className="text-xs text-muted-foreground">
+              System-Defined Component · siap ditampilkan di sisi Siswa setelah enroll.
             </p>
           </div>
         </div>
-
-        <Badge
-          variant="outline"
-          className="hidden sm:inline-flex border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300 text-[11px] gap-1 py-1 font-medium shrink-0"
-        >
-          <Cloud className="size-3 text-sky-500" /> Cloud / Edge CDN
+        <Badge variant="outline" className="hidden sm:inline-flex text-[11px] border-chart-2/30 bg-chart-2/10 text-chart-2">
+          System → Student
         </Badge>
       </div>
 
-      <div className="mt-6 space-y-5">
-        {/* Drag & Drop File Zone */}
-        <div>
-          <label className="text-xs font-semibold text-foreground block mb-2">
-            Pilih Berkas Materi <span className="text-destructive">*</span>
-          </label>
+      {/* Source Mode Switch (only on create) */}
+      {!isEditing && (
+        <div className="mt-4 grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted p-1">
+          <button
+            type="button"
+            onClick={() => setMode('upload')}
+            className={`flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-medium transition ${
+              mode === 'upload'
+                ? 'bg-background text-foreground shadow-sm'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <FileUp className="size-3.5" /> Unggah File Lokal
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('link');
+              if (mediaType === 'pdf' || mediaType === 'document') setMediaType('video_embed');
+            }}
+            className={`flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-medium transition ${
+              mode === 'link'
+                ? 'bg-background text-foreground shadow-sm'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <Link2 className="size-3.5" /> Video Embed / Tautan URL
+          </button>
+        </div>
+      )}
 
-          {file ? (
-            <div className="rounded-xl border border-border bg-muted p-4">
-              <div className="flex items-center justify-between gap-4">
+      <div className="mt-4 space-y-4">
+        {/* Title + Media Type */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="space-y-1.5 sm:col-span-2">
+            <label className="text-xs font-semibold text-foreground">
+              Title / Nama Materi <span className="text-destructive">*</span>
+            </label>
+            <Input
+              placeholder="Contoh: Modul Aljabar Linear & Matriks"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              disabled={uploading}
+              required
+              className="h-9 text-xs"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-foreground">Tipe Media</label>
+            <select
+              aria-label="Pilih tipe media"
+              value={mediaType}
+              onChange={(e) => setMediaType(e.target.value)}
+              disabled={uploading}
+              className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+            >
+              {MEDIA_TYPES.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* File upload zone OR External URL */}
+        {!isEditing && mode === 'upload' && (
+          <div>
+            {file ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted p-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-border bg-background p-2">
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-background">
                     {getFileIcon(file.name)}
                   </div>
-                  <div className="min-w-0 text-left">
-                    <p className="text-sm font-semibold text-foreground truncate">
-                      {file.name}
-                    </p>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      {formatBytes(file.size)} · {file.type || 'Berkas Biner'}
-                    </p>
-                    <Badge variant="outline" className="mt-1.5 text-[10px] font-medium border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
-                      Berkas Siap Diunggah
-                    </Badge>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-foreground truncate">{file.name}</p>
+                    <p className="text-[11px] text-muted-foreground tabular-nums">{formatBytes(file.size)}</p>
                   </div>
                 </div>
-
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  disabled={uploading}
                   onClick={() => setFile(null)}
-                  className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg shrink-0"
-                  title="Batalkan berkas ini"
+                  disabled={uploading}
+                  className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
                 >
                   <X className="size-4" />
                 </Button>
               </div>
-            </div>
-          ) : (
-            <div
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              onDrop={handleDrop}
-              className={`relative flex min-h-36 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-6 text-center transition-all ${
-                isDragOver
-                  ? 'border-primary bg-primary/10 scale-[1.005]'
-                  : 'border-border bg-muted hover:border-primary/60 hover:bg-muted'
-              }`}
-            >
-              <label htmlFor="media-library-form-input" className="cursor-pointer flex flex-col items-center w-full">
-                <div className="rounded-xl bg-primary/10 p-3 text-primary dark:bg-primary/20 mb-2">
-                  <FileUp className="size-6" />
-                </div>
-                <p className="text-sm font-semibold text-foreground">
-                  Klik untuk memilih file materi atau tarik ke area ini
-                </p>
-                <p className="text-xs text-muted-foreground mt-1 max-w-sm">
-                  Format didukung: PDF, Word (DOCX), Excel (XLSX), PowerPoint (PPTX), Video (MP4/WebM), Audio (MP3), Gambar, Arsip (ZIP/RAR). Maksimal 100 MB.
-                </p>
-              </label>
-
-              <input
-                id="media-library-form-input"
-                type="file"
-                required={!file}
-                disabled={uploading}
-                className="sr-only"
-                onChange={(e) => {
-                  if (e.target.files && e.target.files[0]) {
-                    setFile(e.target.files[0]);
-                  }
+            ) : (
+              <div
+                onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
+                onDragLeave={(e) => { e.preventDefault(); setIsDragOver(false); }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDragOver(false);
+                  if (e.dataTransfer.files?.[0]) handleFileSelect(e.dataTransfer.files[0]);
                 }}
-              />
-            </div>
-          )}
-        </div>
+                className={`flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-5 text-center transition ${
+                  isDragOver
+                    ? 'border-chart-2 bg-chart-2/10'
+                    : 'border-border bg-muted/60 hover:border-chart-2/60'
+                }`}
+              >
+                <label htmlFor="media-library-form-input" className="cursor-pointer flex flex-col items-center w-full">
+                  <FileUp className="size-6 text-chart-2 mb-1.5" />
+                  <p className="text-xs font-semibold text-foreground">
+                    Klik untuk memilih berkas atau tarik ke area ini
+                  </p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    PDF, MP4/WebM, MP3, Office, Gambar, ZIP (maks. 100 MB)
+                  </p>
+                </label>
+                <input
+                  id="media-library-form-input"
+                  type="file"
+                  disabled={uploading}
+                  className="sr-only"
+                  onChange={(e) => {
+                    if (e.target.files?.[0]) handleFileSelect(e.target.files[0]);
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        )}
 
-        {/* Program Connection & Folder Row */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {/* Target Program Selection */}
+        {(mode === 'link' || (isEditing && editingAsset?.storage_disk === 'external')) && (
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-foreground">
+              Source URL (YouTube / Vimeo / PDF / External Link) <span className="text-destructive">*</span>
+            </label>
+            <Input
+              type="url"
+              placeholder="https://www.youtube.com/watch?v=... atau https://..."
+              value={sourceUrl}
+              onChange={(e) => setSourceUrl(e.target.value)}
+              disabled={uploading}
+              required={mode === 'link'}
+              className="h-9 text-xs font-mono"
+            />
+          </div>
+        )}
+
+        {/* Duration + Learning Topic */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-              <FolderOpen className="size-3.5 text-primary" />
-              Kaitkan ke Program (Opsional)
+              <Clock className="size-3.5 text-chart-2" /> Estimasi Durasi (Menit)
+            </label>
+            <Input
+              type="number"
+              min={0}
+              placeholder="Contoh: 15"
+              value={estimatedMinutes}
+              onChange={(e) => setEstimatedMinutes(e.target.value)}
+              disabled={uploading}
+              className="h-9 text-xs tabular-nums"
+            />
+            <p className="text-[10px] text-muted-foreground">
+              Digunakan untuk kalkulasi total jam belajar (learning hours) siswa.
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-foreground">Learning Topic (Menu Material)</label>
+            <select
+              aria-label="Pilih Learning Topic"
+              value={learningTopicId}
+              onChange={(e) => setLearningTopicId(e.target.value)}
+              disabled={uploading}
+              className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+            >
+              <option value="">-- Belum ditentukan --</option>
+              {topics.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Program + Folder */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+              <FolderOpen className="size-3.5 text-chart-2" /> Kaitkan ke Program (Opsional)
             </label>
             <select
-              aria-label="Kaitkan ke Program Pembelajaran"
+              aria-label="Kaitkan ke Program"
               value={programId}
               onChange={(e) => setProgramId(e.target.value)}
               disabled={uploading}
-              className="h-10 w-full rounded-xl border border-input bg-background px-3 text-xs font-medium text-foreground transition hover:border-primary/50 focus:outline-none focus:ring-2 focus:ring-ring/40"
+              className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
             >
-              <option value="">-- Berkas Global (Dapat Digunakan di Semua Program) --</option>
+              <option value="">Aset Global (Semua Program)</option>
               {adminPrograms.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
                 </option>
               ))}
             </select>
-            <p className="text-[11px] text-muted-foreground">
-              Biarkan kosong jika materi ini berupa panduan umum atau aset reusable.
-            </p>
           </div>
-
-          {/* Folder Category */}
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-foreground">
-              Kategori / Nama Folder <span className="text-destructive">*</span>
-            </label>
+            <label className="text-xs font-semibold text-foreground">Folder</label>
             <Input
-              placeholder="Contoh: materials, curriculum, slides"
+              placeholder="materials"
               value={folder}
               onChange={(e) => setFolder(e.target.value)}
               disabled={uploading}
-              required
-              className="h-10 text-xs bg-background border-input text-foreground placeholder:text-muted-foreground rounded-xl"
+              className="h-9 text-xs"
             />
-            {/* Quick folder chips */}
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <span className="text-[11px] font-medium text-muted-foreground">Saran:</span>
+            <div className="flex flex-wrap gap-1">
               {COMMON_FOLDERS.map((f) => (
                 <button
                   key={f}
                   type="button"
                   onClick={() => setFolder(f)}
-                  disabled={uploading}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                  className={`rounded px-2 py-0.5 text-[10px] font-medium transition ${
                     folder === f
-                      ? 'bg-primary text-primary-foreground'
-                      : 'border border-border bg-muted text-muted-foreground hover:bg-accent hover:text-foreground'
+                      ? 'bg-chart-2 text-white'
+                      : 'border border-border bg-muted text-muted-foreground hover:text-foreground'
                   }`}
                 >
                   {f}
@@ -328,78 +481,73 @@ export function MediaLibraryForm({
           </div>
         </div>
 
-        {/* Audit Trail: Upload Reason */}
-        <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-foreground">
-            Alasan Pengunggahan / Catatan Audit <span className="text-destructive">*</span>
-          </label>
-          <Input
-            placeholder="Tuliskan catatan alasan pengunggahan materi ini untuk keperluan log audit"
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            disabled={uploading}
-            required
-            minLength={5}
-            className="h-10 text-xs bg-background border-input text-foreground placeholder:text-muted-foreground rounded-xl"
-          />
-          <p className="text-[11px] text-muted-foreground">
-            Dicatat dalam riwayat audit aktivitas media asset untuk transparansi pengembang dan pengawas sistem.
-          </p>
+        {/* Downloadable Toggle */}
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/60 p-3">
+          <div className="flex items-start gap-2.5">
+            {isDownloadable ? (
+              <Download className="size-4 text-chart-2 mt-0.5 shrink-0" />
+            ) : (
+              <EyeOff className="size-4 text-chart-4 mt-0.5 shrink-0" />
+            )}
+            <div>
+              <p className="text-xs font-semibold text-foreground">
+                {isDownloadable ? 'Downloadable (Siswa boleh mengunduh)' : 'View Only (Hanya lihat di aplikasi)'}
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                Matikan jika materi bersifat eksklusif agar tidak mudah disebarluaskan.
+              </p>
+            </div>
+          </div>
+          <Switch checked={isDownloadable} onCheckedChange={setIsDownloadable} />
         </div>
 
-        {/* Progress Bar while uploading */}
+        {/* Audit reason for file upload */}
+        {!isEditing && mode === 'upload' && (
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-foreground">Catatan Audit</label>
+            <Input
+              placeholder="Contoh: Modul revisi semester genap"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              disabled={uploading}
+              className="h-9 text-xs"
+            />
+          </div>
+        )}
+
         {uploading && uploadProgress !== null && (
-          <div className="rounded-xl border border-primary/20 bg-primary/5 p-4 space-y-2 dark:bg-primary/10">
-            <div className="flex items-center justify-between text-xs font-semibold text-primary">
-              <span className="flex items-center gap-2">
-                <Loader2 className="size-4 animate-spin" />
-                Mengunggah ke Cloud Storage...
+          <div className="rounded-lg border border-chart-2/30 bg-chart-2/10 p-3 space-y-1.5">
+            <div className="flex items-center justify-between text-xs font-semibold text-chart-2">
+              <span className="flex items-center gap-1.5">
+                <Loader2 className="size-3.5 animate-spin" /> Mengunggah berkas...
               </span>
-              <span>{uploadProgress}%</span>
+              <span className="tabular-nums">{uploadProgress}%</span>
             </div>
-            <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
-              <div
-                className="h-full bg-primary transition-all duration-300"
-                style={{ width: `${uploadProgress}%` }}
-              />
+            <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+              <div className="h-full bg-chart-2 transition-all" style={{ width: `${uploadProgress}%` }} />
             </div>
           </div>
         )}
       </div>
 
-      {/* Footer Form Action Buttons */}
-      <div className="mt-7 flex flex-col-reverse sm:flex-row items-center justify-end gap-3 pt-5 border-t border-border">
+      <div className="mt-5 flex flex-col-reverse sm:flex-row justify-end gap-2 border-t border-border pt-4">
         {onCancel && (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={uploading}
-            onClick={onCancel}
-            className="w-full sm:w-auto min-h-11 sm:min-h-10 px-5 rounded-xl text-xs font-medium border-border text-foreground hover:bg-accent hover:text-accent-foreground"
-          >
+          <Button type="button" variant="outline" size="sm" onClick={onCancel} disabled={uploading}>
             Batal
           </Button>
         )}
-
         <Button
           type="submit"
-          disabled={uploading || !file}
-          className="w-full sm:w-auto min-h-11 sm:min-h-10 px-6 gap-2 rounded-xl text-xs font-semibold bg-primary text-primary-foreground hover:bg-primary/90"
+          size="sm"
+          disabled={uploading || (!isEditing && mode === 'upload' && !file)}
+          className="gap-1.5 bg-chart-2 text-white hover:bg-chart-2/90"
         >
-          {uploading ? (
-            <>
-              <Loader2 className="size-4 animate-spin" />
-              Sedang Mengunggah...
-            </>
-          ) : (
-            <>
-              <CheckCircle2 className="size-4" />
-              Unggah ke Cloud
-            </>
-          )}
+          {uploading ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
+          {isEditing ? 'Simpan Perubahan' : mode === 'link' ? 'Simpan Tautan Media' : 'Unggah Media'}
         </Button>
       </div>
     </form>
   );
 }
+
 export default MediaLibraryForm;

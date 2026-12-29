@@ -65,17 +65,23 @@ import { sanitizeSafeUrl } from '@/lib/safe-html';
 import { cn } from '@/lib/utils';
 import { alertActions } from '@/store/useAlertStore';
 import {
+  type AnnouncementBarConfig,
   type BrandingConfig,
   CUSTOM_CODE_TEMPLATES,
+  type ColumnSpan,
+  DEFAULT_ANNOUNCEMENT_BAR,
   DEFAULT_BRANDING,
   DEFAULT_FOOTER,
   type FooterConfig,
   type LinkConfig,
+  MAX_SECTIONS,
+  type PopupConfig,
   SECTION_DESCRIPTIONS,
   type SectionConfig,
   type SectionType,
   createPresetSection,
 } from './templates';
+import { AnnouncementBarPanel, PopupsManagerPanel } from './GadgetPanels';
 
 type AvailablePage = {
   id: number;
@@ -88,8 +94,6 @@ type AvailablePage = {
 };
 
 type ReservedRoute = { label: string; url: string };
-
-const MAX_SECTIONS = 30;
 
 interface LinkSourcePickerProps {
   title: string;
@@ -266,7 +270,10 @@ const PRESET_SECTION_OPTIONS: Array<{ type: SectionType; label: string; desc: st
 export default function LandingLayoutView() {
   const [sections, setSections] = useState<SectionConfig[]>([]);
   const [branding, setBranding] = useState<BrandingConfig>(DEFAULT_BRANDING);
+  const [announcementBar, setAnnouncementBar] = useState<AnnouncementBarConfig>(DEFAULT_ANNOUNCEMENT_BAR);
+  const [popups, setPopups] = useState<PopupConfig[]>([]);
   const [footer, setFooter] = useState<FooterConfig>(DEFAULT_FOOTER);
+  const [footerCodeTab, setFooterCodeTab] = useState<'html' | 'css' | 'js'>('html');
   const [availablePages, setAvailablePages] = useState<AvailablePage[]>([]);
   const [reservedRoutes, setReservedRoutes] = useState<ReservedRoute[]>([]);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
@@ -278,7 +285,7 @@ export default function LandingLayoutView() {
   const [isDirty, setIsDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'sections' | 'branding' | 'footer' | 'preview'>('sections');
+  const [activeTab, setActiveTab] = useState<'sections' | 'announcement' | 'popups' | 'branding' | 'footer' | 'preview'>('sections');
   const [expandedId, setExpandedId] = useState<string>('hero');
   const [codeTabs, setCodeTabs] = useState<Record<string, 'html' | 'css' | 'js'>>({});
   const [searchQuery, setSearchQuery] = useState('');
@@ -303,10 +310,22 @@ export default function LandingLayoutView() {
     if (layoutObj?.branding) {
       setBranding({ ...DEFAULT_BRANDING, ...layoutObj.branding });
     }
+    if (layoutObj?.announcement_bar) {
+      setAnnouncementBar({
+        ...DEFAULT_ANNOUNCEMENT_BAR,
+        ...layoutObj.announcement_bar,
+        cta: layoutObj.announcement_bar.cta || DEFAULT_ANNOUNCEMENT_BAR.cta,
+      });
+    }
+    setPopups(Array.isArray(layoutObj?.popups) ? layoutObj.popups : []);
     if (layoutObj?.footer) {
       setFooter({
         ...DEFAULT_FOOTER,
         ...layoutObj.footer,
+        custom_code: {
+          ...DEFAULT_FOOTER.custom_code,
+          ...(layoutObj.footer.custom_code || {}),
+        },
         social_links: { ...DEFAULT_FOOTER.social_links, ...(layoutObj.footer.social_links || {}) },
         columns: Array.isArray(layoutObj.footer.columns) ? layoutObj.footer.columns : [],
         bottom_links: Array.isArray(layoutObj.footer.bottom_links) ? layoutObj.footer.bottom_links : [],
@@ -400,10 +419,16 @@ export default function LandingLayoutView() {
     setIsSaving(true);
     setError(null);
     try {
-      const res = await apiClient.cms.landingLayout.update({ sections, branding, footer });
+      const res = await apiClient.cms.landingLayout.update({
+        sections,
+        branding,
+        announcement_bar: announcementBar,
+        popups,
+        footer,
+      });
       applyServerLayout(res?.data);
       setIsDirty(false);
-      alertActions.success('Layout beranda disimpan', 'Seksi, identitas ikon, dan footer langsung diterapkan ke situs.');
+      alertActions.success('Layout beranda disimpan', 'Seksi, pengumuman, pop-up, identitas, dan footer langsung diterapkan ke situs.');
     } catch (err) {
       const msg = getErrorMessage(err, 'Gagal menyimpan layout beranda.');
       setError(msg);
@@ -448,6 +473,10 @@ export default function LandingLayoutView() {
         total += d.page_ids.length;
       }
     }
+    if (announcementBar.cta?.source_type === 'content_page') total++;
+    popups.forEach((pop) => {
+      if (pop.cta?.source_type === 'content_page') total++;
+    });
     if (footer.cta_primary?.source_type === 'content_page') total++;
     if (footer.cta_secondary?.source_type === 'content_page') total++;
     footer.columns.forEach((col) => {
@@ -459,7 +488,7 @@ export default function LandingLayoutView() {
       if (lnk.source_type === 'content_page') total++;
     });
     return total;
-  }, [sections, footer]);
+  }, [sections, announcementBar, popups, footer]);
 
   const filteredSections = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -480,6 +509,8 @@ export default function LandingLayoutView() {
 
   const tabItems: Array<{ id: typeof activeTab; label: string }> = [
     { id: 'sections', label: `Seksi (${sections.length})` },
+    { id: 'announcement', label: announcementBar.enabled ? 'Pengumuman ●' : 'Pengumuman' },
+    { id: 'popups', label: `Pop-up (${popups.length})` },
     { id: 'branding', label: 'Identitas & Ikon' },
     { id: 'footer', label: 'Footer' },
     { id: 'preview', label: 'Simulasi' },
@@ -491,10 +522,10 @@ export default function LandingLayoutView() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-            Layout Page (Beranda, Ikon &amp; Footer)
+            Layout Page (Beranda, Gadget &amp; Footer)
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Tambahkan seksi bebas HTML/CSS/JS tanpa batas, atur identitas situs &amp; favicon, serta kelola isi footer secara langsung.
+            Atur grid adaptif 1/2/3 kolom, seksi kustom HTML/CSS/JS, pita pengumuman, pop-up promosi, dan footer. Identitas ikon di header atas tetap terkunci.
           </p>
         </div>
 
@@ -553,15 +584,19 @@ export default function LandingLayoutView() {
             <div className="min-w-0">
               <p className="truncate text-xs font-bold uppercase tracking-wider sm:text-[13px]">
                 {activeTab === 'sections'
-                  ? 'Penyusun Seksi Beranda'
-                  : activeTab === 'branding'
-                    ? 'Identitas Situs & Ikon'
-                    : activeTab === 'footer'
-                      ? 'Pengaturan Footer Situs'
-                      : 'Simulasi Tampilan Lengkap'}
+                  ? 'Penyusun Seksi Beranda (Grid 1/2/3 Kolom)'
+                  : activeTab === 'announcement'
+                    ? 'Pita Pengumuman Atas (Announcement Bar)'
+                    : activeTab === 'popups'
+                      ? 'Gadget Pop-up & Modal Promosi'
+                      : activeTab === 'branding'
+                        ? 'Identitas Tab Browser & Footer'
+                        : activeTab === 'footer'
+                          ? 'Pengaturan Footer Situs'
+                          : 'Simulasi Tampilan Lengkap'}
               </p>
               <p className="truncate text-[11px] opacity-85">
-                {activeSectionsCount}/{sections.length} seksi aktif · {linkedContentPageCount} tautan Content Page
+                {activeSectionsCount}/{sections.length} seksi aktif · {popups.filter((p) => p.enabled).length} pop-up aktif · {linkedContentPageCount} tautan Content Page
               </p>
             </div>
           </div>
@@ -645,6 +680,9 @@ export default function LandingLayoutView() {
                                 <Code2 className="mr-1 size-3" /> HTML/CSS/JS
                               </Badge>
                             )}
+                            <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-medium text-muted-foreground">
+                              {sec.column_span === 'half' ? '1/2 Lebar' : sec.column_span === 'third' ? '1/3 Lebar' : 'Penuh'}
+                            </Badge>
                             <Badge
                               variant="outline"
                               className={cn(
@@ -735,16 +773,38 @@ export default function LandingLayoutView() {
                     {/* Section Form Body */}
                     {isExpanded && (
                       <div className="space-y-4 p-4 sm:p-5">
-                        {/* Editable section label */}
-                        <div className="space-y-1">
-                          <Label className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                            Nama Seksi (Internal Admin)
-                          </Label>
-                          <Input
-                            value={sec.name}
-                            onChange={(e) => updateSection(sec.id, (s) => ({ ...s, name: e.target.value }))}
-                            className="h-8 max-w-md text-xs font-medium"
-                          />
+                        {/* Editable section label & adaptive column span */}
+                        <div className="grid gap-3 sm:grid-cols-3">
+                          <div className="space-y-1 sm:col-span-2">
+                            <Label className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                              Nama Seksi (Internal Admin)
+                            </Label>
+                            <Input
+                              value={sec.name}
+                              onChange={(e) => updateSection(sec.id, (s) => ({ ...s, name: e.target.value }))}
+                              className="h-8 text-xs font-medium"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                              Lebar Kolom (Grid Adaptif)
+                            </Label>
+                            <Select
+                              value={sec.column_span === 'half' || sec.column_span === 'third' ? sec.column_span : 'full'}
+                              onValueChange={(v) =>
+                                updateSection(sec.id, (s) => ({ ...s, column_span: v as ColumnSpan }))
+                              }
+                            >
+                              <SelectTrigger className="h-8 bg-background text-xs">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="full">Penuh (1 Kolom)</SelectItem>
+                                <SelectItem value="half">1/2 Lebar (2 Kolom)</SelectItem>
+                                <SelectItem value="third">1/3 Lebar (3 Kolom)</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
                         </div>
 
                         {sec.type === 'custom_code' && (
@@ -1183,7 +1243,7 @@ export default function LandingLayoutView() {
                           <>
                             <div className="grid gap-3 sm:grid-cols-2">
                               <div className="space-y-1">
-                                <Label className="text-xs">Judul Blok Informasi</Label>
+                                <Label className="text-xs">Judul Daftar Post / Blok Informasi</Label>
                                 <Input
                                   value={d.title || ''}
                                   onChange={(e) => updateSection(sec.id, (s) => ({ ...s, data: { ...s.data, title: e.target.value } }))}
@@ -1200,52 +1260,103 @@ export default function LandingLayoutView() {
                               </div>
                             </div>
 
-                            <div className="space-y-2">
-                              <Label className="text-xs">Pilih Content Page yang Ditampilkan di Beranda</Label>
-                              <div className="grid gap-2 sm:grid-cols-2">
-                                {availablePages.map((pg) => {
-                                  const selectedIds: number[] = Array.isArray(d.page_ids) ? d.page_ids.map(Number) : [];
-                                  const checked = selectedIds.includes(Number(pg.id));
-                                  return (
-                                    <label
-                                      key={pg.id}
-                                      className={cn(
-                                        'flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-xs transition-colors',
-                                        checked
-                                          ? 'border-chart-3/50 bg-chart-3/10'
-                                          : 'border-border bg-background hover:bg-muted/40'
-                                      )}
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={checked}
-                                        onChange={() =>
-                                          updateSection(sec.id, (s) => {
-                                            const current: number[] = Array.isArray(s.data.page_ids)
-                                              ? s.data.page_ids.map(Number)
-                                              : [];
-                                            const nextIds = checked
-                                              ? current.filter((x) => x !== Number(pg.id))
-                                              : [...current, Number(pg.id)];
-                                            return { ...s, data: { ...s.data, page_ids: nextIds } };
-                                          })
-                                        }
-                                        className="mt-0.5 size-4 accent-emerald-700"
-                                      />
-                                      <div className="min-w-0 flex-1">
-                                        <p className="truncate font-semibold text-foreground">{pg.title}</p>
-                                        <p className="truncate font-mono text-[11px] text-chart-3">/{pg.slug}</p>
-                                        {pg.status !== 'published' && (
-                                          <Badge variant="outline" className="mt-1 border-chart-4/40 bg-chart-4/10 text-[10px] text-chart-4">
-                                            Draft (Belum tampil di publik)
-                                          </Badge>
-                                        )}
-                                      </div>
-                                    </label>
-                                  );
-                                })}
+                            <div className="grid gap-3 rounded-xl border border-chart-3/30 bg-chart-3/5 p-3 sm:grid-cols-3">
+                              <div className="space-y-1">
+                                <Label className="text-[11px] font-semibold">Sumber Post</Label>
+                                <Select
+                                  value={d.source_mode === 'latest' ? 'latest' : 'manual'}
+                                  onValueChange={(v) => updateSection(sec.id, (s) => ({ ...s, data: { ...s.data, source_mode: v } }))}
+                                >
+                                  <SelectTrigger className="h-8 bg-background text-xs"><SelectValue /></SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="latest">Otomatis Terbaru</SelectItem>
+                                    <SelectItem value="manual">Pilih Manual</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                              <div className="space-y-1">
+                                <Label className="text-[11px] font-semibold">Gaya Tampilan</Label>
+                                <Select
+                                  value={d.display_style === 'list' ? 'list' : 'cards'}
+                                  onValueChange={(v) => updateSection(sec.id, (s) => ({ ...s, data: { ...s.data, display_style: v } }))}
+                                >
+                                  <SelectTrigger className="h-8 bg-background text-xs"><SelectValue /></SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="cards">Grid Kartu (Blogger Cards)</SelectItem>
+                                    <SelectItem value="list">Daftar Artikel (Blogger List)</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                              <div className="space-y-1">
+                                <Label className="text-[11px] font-semibold">Jumlah Maksimal</Label>
+                                <Select
+                                  value={String(d.limit || 6)}
+                                  onValueChange={(v) => updateSection(sec.id, (s) => ({ ...s, data: { ...s.data, limit: Number(v) } }))}
+                                >
+                                  <SelectTrigger className="h-8 bg-background text-xs"><SelectValue /></SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="3">3 Post</SelectItem>
+                                    <SelectItem value="4">4 Post</SelectItem>
+                                    <SelectItem value="6">6 Post</SelectItem>
+                                    <SelectItem value="9">9 Post</SelectItem>
+                                    <SelectItem value="12">12 Post</SelectItem>
+                                  </SelectContent>
+                                </Select>
                               </div>
                             </div>
+
+                            {d.source_mode === 'latest' ? (
+                              <p className="rounded-lg border border-chart-3/30 bg-background px-3.5 py-2.5 text-xs text-muted-foreground">
+                                Otomatis menampilkan <strong>{d.limit || 6}</strong> halaman Content Page berstatus <strong>Published</strong> terbaru (berdasarkan tanggal pembaruan). Halaman Draft tidak akan pernah tampil di publik.
+                              </p>
+                            ) : (
+                              <div className="space-y-2">
+                                <Label className="text-xs">Pilih Content Page yang Ditampilkan di Beranda</Label>
+                                <div className="grid gap-2 sm:grid-cols-2">
+                                  {availablePages.map((pg) => {
+                                    const selectedIds: number[] = Array.isArray(d.page_ids) ? d.page_ids.map(Number) : [];
+                                    const checked = selectedIds.includes(Number(pg.id));
+                                    return (
+                                      <label
+                                        key={pg.id}
+                                        className={cn(
+                                          'flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-xs transition-colors',
+                                          checked
+                                            ? 'border-chart-3/50 bg-chart-3/10'
+                                            : 'border-border bg-background hover:bg-muted/40'
+                                        )}
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          checked={checked}
+                                          onChange={() =>
+                                            updateSection(sec.id, (s) => {
+                                              const current: number[] = Array.isArray(s.data.page_ids)
+                                                ? s.data.page_ids.map(Number)
+                                                : [];
+                                              const nextIds = checked
+                                                ? current.filter((x) => x !== Number(pg.id))
+                                                : [...current, Number(pg.id)];
+                                              return { ...s, data: { ...s.data, page_ids: nextIds } };
+                                            })
+                                          }
+                                          className="mt-0.5 size-4 accent-emerald-700"
+                                        />
+                                        <div className="min-w-0 flex-1">
+                                          <p className="truncate font-semibold text-foreground">{pg.title}</p>
+                                          <p className="truncate font-mono text-[11px] text-chart-3">/{pg.slug}</p>
+                                          {pg.status !== 'published' && (
+                                            <Badge variant="outline" className="mt-1 border-chart-4/40 bg-chart-4/10 text-[10px] text-chart-4">
+                                              Draft (Belum tampil di publik)
+                                            </Badge>
+                                          )}
+                                        </div>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
                           </>
                         )}
                       </div>
@@ -1255,9 +1366,53 @@ export default function LandingLayoutView() {
               })
             )}
           </div>
+        ) : activeTab === 'announcement' ? (
+          <AnnouncementBarPanel
+            value={announcementBar}
+            onChange={(next) => {
+              setAnnouncementBar(next);
+              setIsDirty(true);
+            }}
+            renderLinkPicker={({ title, value, onChange, allowEmptyLabel, compact }) => (
+              <LinkSourcePicker
+                title={title}
+                value={value}
+                pages={availablePages}
+                routes={reservedRoutes}
+                onChange={onChange}
+                allowEmptyLabel={allowEmptyLabel}
+                compact={compact}
+              />
+            )}
+          />
+        ) : activeTab === 'popups' ? (
+          <PopupsManagerPanel
+            popups={popups}
+            onChange={(next) => {
+              setPopups(next);
+              setIsDirty(true);
+            }}
+            onLimitReached={() =>
+              alertActions.error('Batas pop-up tercapai', 'Maksimal 10 pop-up promosi dapat disimpan.')
+            }
+            renderLinkPicker={({ title, value, onChange, allowEmptyLabel, compact }) => (
+              <LinkSourcePicker
+                title={title}
+                value={value}
+                pages={availablePages}
+                routes={reservedRoutes}
+                onChange={onChange}
+                allowEmptyLabel={allowEmptyLabel}
+                compact={compact}
+              />
+            )}
+          />
         ) : activeTab === 'branding' ? (
-          /* Branding & Icon Editor */
+          /* Branding & Icon Editor (note: header TopBar remains hardcoded) */
           <div className="grid gap-5 p-4 sm:p-6 lg:grid-cols-5">
+            <div className="rounded-xl border border-chart-4/35 bg-chart-4/10 px-4 py-3 text-xs text-foreground lg:col-span-5">
+              <strong>Catatan Penting:</strong> Identitas logo dan nama <strong>Arkanin</strong> pada bilah header atas tetap dikunci (hardcode) agar konsisten di seluruh aplikasi. Pengaturan di tab ini hanya mengubah judul tab browser, favicon, dan identitas di Footer.
+            </div>
             <div className="space-y-4 lg:col-span-3">
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
@@ -1745,22 +1900,174 @@ export default function LandingLayoutView() {
                 ))}
               </div>
             </div>
-          </div>
-        ) : (
-          /* Visual Wireframe Simulation of Homepage + Footer */
-          <div className="space-y-4 bg-muted/20 p-4 sm:p-6">
-            <div className="flex items-center justify-between rounded-xl border border-chart-4/30 bg-chart-4/10 px-4 py-2 text-xs text-foreground">
-              <span>Simulasi urutan seksi beranda, blok kode kustom, identitas, dan footer berdasarkan draf saat ini.</span>
-              <span className="font-semibold text-chart-4">{activeSectionsCount} Seksi Aktif</span>
+            {/* Footer Section Visibility Toggles */}
+            <div className="space-y-3 rounded-2xl border border-border bg-muted/20 p-4">
+              <p className="text-xs font-bold uppercase tracking-wider text-foreground">Tampilkan / Sembunyikan Bagian Footer</p>
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-background px-3.5 py-2.5 text-xs">
+                  <span className="font-semibold text-foreground">Kolom Kontak</span>
+                  <input
+                    type="checkbox"
+                    checked={footer.show_contact !== false}
+                    onChange={(e) => {
+                      setFooter((f) => ({ ...f, show_contact: e.target.checked }));
+                      setIsDirty(true);
+                    }}
+                    className="size-4 accent-amber-600"
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-background px-3.5 py-2.5 text-xs">
+                  <span className="font-semibold text-foreground">Ikon Media Sosial</span>
+                  <input
+                    type="checkbox"
+                    checked={footer.show_social !== false}
+                    onChange={(e) => {
+                      setFooter((f) => ({ ...f, show_social: e.target.checked }));
+                      setIsDirty(true);
+                    }}
+                    className="size-4 accent-amber-600"
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-background px-3.5 py-2.5 text-xs">
+                  <span className="font-semibold text-foreground">Baris Hak Cipta &amp; Legal</span>
+                  <input
+                    type="checkbox"
+                    checked={footer.show_bottom_bar !== false}
+                    onChange={(e) => {
+                      setFooter((f) => ({ ...f, show_bottom_bar: e.target.checked }));
+                      setIsDirty(true);
+                    }}
+                    className="size-4 accent-amber-600"
+                  />
+                </label>
+              </div>
             </div>
 
+            {/* Optional Custom HTML/CSS/JS Footer Slot */}
+            <div className="space-y-3 rounded-2xl border border-chart-2/35 bg-chart-2/5 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-chart-2">
+                  <Code2 className="size-4" /> Slot Kode Kustom Footer (HTML / CSS / JS Sandbox)
+                </p>
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(footer.custom_code?.enabled)}
+                    onChange={(e) => {
+                      setFooter((f) => ({
+                        ...f,
+                        custom_code: { ...f.custom_code, enabled: e.target.checked },
+                      }));
+                      setIsDirty(true);
+                    }}
+                    className="size-4 accent-sky-600"
+                  />
+                  Aktifkan Slot Kustom
+                </label>
+              </div>
+
+              {footer.custom_code?.enabled && (
+                <div className="space-y-3 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1 rounded-lg border border-chart-2/30 bg-background p-0.5">
+                      {(['html', 'css', 'js'] as const).map((lang) => (
+                        <button
+                          key={lang}
+                          type="button"
+                          onClick={() => setFooterCodeTab(lang)}
+                          className={cn(
+                            'rounded-md px-3 py-1 font-mono text-[11px] font-bold uppercase',
+                            footerCodeTab === lang ? 'bg-chart-2 text-white dark:text-slate-950' : 'text-muted-foreground'
+                          )}
+                        >
+                          {lang}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Label className="text-[11px] text-muted-foreground">Min Tinggi (px)</Label>
+                      <Input
+                        type="number"
+                        min={80}
+                        max={1200}
+                        value={footer.custom_code.min_height || 120}
+                        onChange={(e) => {
+                          const val = Math.min(1200, Math.max(80, Number(e.target.value || 120)));
+                          setFooter((f) => ({
+                            ...f,
+                            custom_code: { ...f.custom_code, min_height: val },
+                          }));
+                          setIsDirty(true);
+                        }}
+                        className="h-8 w-20 bg-background text-xs tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  <SyntaxCodeEditor
+                    value={String(footer.custom_code[footerCodeTab] || '')}
+                    onChange={(val) => {
+                      setFooter((f) => ({
+                        ...f,
+                        custom_code: { ...f.custom_code, [footerCodeTab]: val },
+                      }));
+                      setIsDirty(true);
+                    }}
+                    language={footerCodeTab}
+                    minHeightClass="min-h-[160px]"
+                    placeholder={
+                      footerCodeTab === 'html'
+                        ? '<div style="text-align:center;padding:12px;">Mitra Resmi / Widget Footer</div>'
+                        : footerCodeTab === 'css'
+                          ? '/* CSS aman dalam sandbox footer */'
+                          : '// Script ringan dalam sandbox footer'
+                    }
+                  />
+
+                  <div className="overflow-hidden rounded-lg border border-border bg-background p-2">
+                    <CustomCodeSection
+                      id="admin-footer-custom-preview"
+                      html={footer.custom_code.html}
+                      css={footer.custom_code.css}
+                      js={footer.custom_code.js}
+                      heightMode="auto"
+                      minHeight={Math.min(400, Math.max(80, Number(footer.custom_code.min_height || 120)))}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          /* Visual Wireframe Simulation of Announcement + Adaptive 6-col Grid + Footer */
+          <div className="space-y-4 bg-muted/20 p-4 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-chart-4/30 bg-chart-4/10 px-4 py-2 text-xs text-foreground">
+              <span>Simulasi pita pengumuman, grid adaptif 1/2/3 kolom, pop-up aktif, dan footer berdasarkan draf saat ini.</span>
+              <span className="font-semibold text-chart-4">
+                {activeSectionsCount} Seksi · {popups.filter((p) => p.enabled).length} Pop-up
+              </span>
+            </div>
+
+            {announcementBar.enabled && (
+              <div className="rounded-xl bg-chart-4 px-4 py-2 text-center text-xs font-medium text-white dark:text-slate-950">
+                {announcementBar.text} {announcementBar.cta?.label ? ` · [${announcementBar.cta.label}]` : ''}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-6">
             {sections
               .filter((s) => s.enabled)
               .map((sec) => {
                 const d = sec.data || {};
+                const spanCls =
+                  sec.column_span === 'third'
+                    ? 'md:col-span-2'
+                    : sec.column_span === 'half'
+                      ? 'md:col-span-3'
+                      : 'md:col-span-6';
                 if (sec.type === 'custom_code') {
                   return (
-                    <div key={sec.id} className="overflow-hidden rounded-2xl border border-chart-2/40 bg-background p-2">
+                    <div key={sec.id} className={cn('overflow-hidden rounded-2xl border border-chart-2/40 bg-background p-2', spanCls)}>
                       <p className="mb-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-chart-2">
                         Custom Code · {sec.name}
                       </p>
@@ -1777,7 +2084,7 @@ export default function LandingLayoutView() {
                 }
                 if (sec.type === 'hero') {
                   return (
-                    <div key={sec.id} className="rounded-2xl border border-border bg-card px-6 py-10 text-center shadow-sm">
+                    <div key={sec.id} className={cn('rounded-2xl border border-border bg-card px-6 py-10 text-center shadow-sm', spanCls)}>
                       <span className="inline-flex items-center gap-1 rounded-full border border-chart-4/40 bg-chart-4/10 px-3 py-0.5 text-[11px] font-semibold text-chart-4">
                         <Sparkles className="size-3" /> {d.badge_text}
                       </span>
@@ -1800,7 +2107,7 @@ export default function LandingLayoutView() {
                 }
                 if (sec.type === 'features') {
                   return (
-                    <div key={sec.id} className="grid gap-3 sm:grid-cols-3">
+                    <div key={sec.id} className={cn('grid gap-3 sm:grid-cols-3', spanCls)}>
                       {(d.items || []).map((it: any, i: number) => (
                         <div key={i} className="rounded-xl border border-border bg-card p-4 text-center">
                           <div className="mx-auto mb-2 flex size-9 items-center justify-center rounded-lg bg-chart-4/10 text-chart-4">
@@ -1815,7 +2122,7 @@ export default function LandingLayoutView() {
                 }
                 if (sec.type === 'featured_programs') {
                   return (
-                    <div key={sec.id} className="rounded-2xl border border-dashed border-chart-2/40 bg-card p-5">
+                    <div key={sec.id} className={cn('rounded-2xl border border-dashed border-chart-2/40 bg-card p-5', spanCls)}>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <p className="text-base font-bold text-foreground">{d.title}</p>
@@ -1830,7 +2137,7 @@ export default function LandingLayoutView() {
                 }
                 if (sec.type === 'exam_cta') {
                   return (
-                    <div key={sec.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-card p-6">
+                    <div key={sec.id} className={cn('flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-card p-6', spanCls)}>
                       <div className="max-w-lg">
                         <p className="text-lg font-bold text-foreground">{d.title}</p>
                         <p className="mt-1 text-xs text-muted-foreground">{d.description}</p>
@@ -1843,7 +2150,7 @@ export default function LandingLayoutView() {
                 }
                 if (sec.type === 'benefits') {
                   return (
-                    <div key={sec.id} className="grid gap-4 rounded-2xl border border-border bg-card p-6 md:grid-cols-2">
+                    <div key={sec.id} className={cn('grid gap-4 rounded-2xl border border-border bg-card p-6 md:grid-cols-2', spanCls)}>
                       <div>
                         <p className="text-base font-bold text-foreground">{d.title}</p>
                         <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
@@ -1865,14 +2172,24 @@ export default function LandingLayoutView() {
                     </div>
                   );
                 }
-                const pickedPages = (d.page_ids || [])
-                  .map((pid: number) => availablePages.find((p) => Number(p.id) === Number(pid)))
-                  .filter(Boolean) as AvailablePage[];
+                const pickedPages =
+                  d.source_mode === 'latest'
+                    ? availablePages.filter((p) => p.status === 'published').slice(0, Number(d.limit || 6))
+                    : ((d.page_ids || [])
+                        .map((pid: number) => availablePages.find((p) => Number(p.id) === Number(pid)))
+                        .filter(Boolean) as AvailablePage[]);
                 return (
-                  <div key={sec.id} className="rounded-2xl border border-chart-3/35 bg-chart-3/5 p-5">
-                    <p className="text-base font-bold text-foreground">{d.title}</p>
-                    <p className="text-xs text-muted-foreground">{d.subtitle}</p>
-                    <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                  <div key={sec.id} className={cn('rounded-2xl border border-chart-3/35 bg-chart-3/5 p-5', spanCls)}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-base font-bold text-foreground">{d.title}</p>
+                        <p className="text-xs text-muted-foreground">{d.subtitle}</p>
+                      </div>
+                      <Badge variant="outline" className="border-chart-3/40 text-[10px] text-chart-3">
+                        {d.source_mode === 'latest' ? 'Auto Terbaru' : 'Manual'} · {d.display_style === 'list' ? 'List' : 'Cards'}
+                      </Badge>
+                    </div>
+                    <div className={cn('mt-3 gap-2', d.display_style === 'list' ? 'flex flex-col' : 'grid sm:grid-cols-3')}>
                       {pickedPages.map((pg) => (
                         <div key={pg.id} className="rounded-xl border border-border bg-card p-3">
                           <FileText className="mb-1.5 size-4 text-chart-3" />
@@ -1884,6 +2201,7 @@ export default function LandingLayoutView() {
                   </div>
                 );
               })}
+            </div>
 
             {/* Mini Footer Simulation */}
             <div className="rounded-2xl border border-border bg-card p-5 text-xs">
@@ -1905,17 +2223,26 @@ export default function LandingLayoutView() {
                     </ul>
                   </div>
                 ))}
-                <div className="space-y-1.5 text-[11px] text-muted-foreground">
-                  <p className="font-bold text-foreground">Kontak</p>
-                  {footer.phone && <p className="flex items-center gap-1.5"><Phone className="size-3" /> {footer.phone}</p>}
-                  {footer.email && <p className="flex items-center gap-1.5"><Mail className="size-3" /> {footer.email}</p>}
-                  {footer.address && <p className="flex items-center gap-1.5"><MapPin className="size-3" /> {footer.address}</p>}
+                {footer.show_contact !== false && (
+                  <div className="space-y-1.5 text-[11px] text-muted-foreground">
+                    <p className="font-bold text-foreground">Kontak</p>
+                    {footer.phone && <p className="flex items-center gap-1.5"><Phone className="size-3" /> {footer.phone}</p>}
+                    {footer.email && <p className="flex items-center gap-1.5"><Mail className="size-3" /> {footer.email}</p>}
+                    {footer.address && <p className="flex items-center gap-1.5"><MapPin className="size-3" /> {footer.address}</p>}
+                  </div>
+                )}
+              </div>
+              {footer.custom_code?.enabled && (
+                <p className="mt-3 rounded-lg border border-chart-2/35 bg-chart-2/5 px-3 py-1.5 text-[11px] text-chart-2">
+                  Slot Kode Kustom Footer aktif (HTML/CSS/JS sandbox).
+                </p>
+              )}
+              {footer.show_bottom_bar !== false && (
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-[11px] text-muted-foreground">
+                  <span>© {new Date().getFullYear()} {footer.copyright_text}</span>
+                  <span>{footer.bottom_links.map((l) => l.label).join(' · ')}</span>
                 </div>
-              </div>
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-[11px] text-muted-foreground">
-                <span>© {new Date().getFullYear()} {footer.copyright_text}</span>
-                <span>{footer.bottom_links.map((l) => l.label).join(' · ')}</span>
-              </div>
+              )}
             </div>
           </div>
         )}

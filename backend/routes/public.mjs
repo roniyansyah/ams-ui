@@ -1484,7 +1484,7 @@ export function createPublicRouter(db, auth) {
         slug: page.slug,
         excerpt: page.excerpt || '',
         content: page.content || '',
-        content_format: ['auto', 'html', 'markdown', 'latex'].includes(page.content_format) ? page.content_format : 'auto',
+        content_format: ['auto', 'html', 'markdown', 'latex', 'xml', 'svg', 'yaml', 'json', 'css', 'js'].includes(page.content_format) ? page.content_format : 'auto',
         template: ['default', 'centered', 'full-width'].includes(page.template) ? page.template : 'centered',
         meta_title: page.meta_title || page.title,
         meta_description: page.meta_description || page.excerpt || '',
@@ -1547,6 +1547,49 @@ export function createPublicRouter(db, auth) {
       show_icon_bg: rawBranding.show_icon_bg !== false,
     };
 
+    const rawAnnouncement = db.landingLayout?.announcement_bar || db.defaultLandingLayout?.announcement_bar || {};
+    const announcement_bar = {
+      enabled: Boolean(rawAnnouncement.enabled),
+      text: String(rawAnnouncement.text || '').trim(),
+      accent: ['chart-2', 'chart-3', 'chart-4', 'chart-5', 'primary'].includes(rawAnnouncement.accent)
+        ? rawAnnouncement.accent
+        : 'chart-4',
+      cta: rawAnnouncement.cta?.label ? resolvePublicLink(rawAnnouncement.cta) : null,
+      dismissible: rawAnnouncement.dismissible !== false,
+      starts_at: rawAnnouncement.starts_at || '',
+      ends_at: rawAnnouncement.ends_at || '',
+      revision_key: rawAnnouncement.revision_key || 'rev-default-1',
+    };
+
+    const rawPopups = Array.isArray(db.landingLayout?.popups) ? db.landingLayout.popups : [];
+    const popups = rawPopups
+      .filter((p) => p && p.enabled)
+      .slice(0, 10)
+      .map((p) => ({
+        id: p.id,
+        name: p.name || '',
+        enabled: true,
+        content_mode: p.content_mode === 'custom_code' ? 'custom_code' : 'visual',
+        style: ['modal', 'slide_in', 'floating_bar'].includes(p.style) ? p.style : 'modal',
+        image_url: sanitizeAsset(p.image_url, ''),
+        title: String(p.title || ''),
+        description: String(p.description || ''),
+        cta: p.cta?.label ? resolvePublicLink(p.cta) : null,
+        html: String(p.html || ''),
+        css: String(p.css || ''),
+        js: String(p.js || ''),
+        min_height: Math.min(1200, Math.max(80, Number(p.min_height || 240))),
+        trigger: ['delay', 'scroll', 'exit_intent'].includes(p.trigger) ? p.trigger : 'delay',
+        trigger_value: Number.isFinite(Number(p.trigger_value)) ? Number(p.trigger_value) : 3,
+        frequency: ['always', 'once_per_session', 'once_per_day', 'once_forever'].includes(p.frequency)
+          ? p.frequency
+          : 'once_per_session',
+        target_scope: ['home', 'all', 'custom'].includes(p.target_scope) ? p.target_scope : 'home',
+        target_paths: Array.isArray(p.target_paths) ? p.target_paths : [],
+        starts_at: p.starts_at || '',
+        ends_at: p.ends_at || '',
+      }));
+
     const rawFooter = db.landingLayout?.footer || db.defaultLandingLayout?.footer || {};
     const resolvedBottomLinks = (Array.isArray(rawFooter.bottom_links) ? rawFooter.bottom_links : [])
       .map(resolvePublicLink)
@@ -1569,8 +1612,12 @@ export function createPublicRouter(db, auth) {
         });
     }
 
+    const rawFooterCustom = rawFooter.custom_code || {};
     const footer = {
       show_cta_banner: rawFooter.show_cta_banner !== false,
+      show_contact: rawFooter.show_contact !== false,
+      show_social: rawFooter.show_social !== false,
+      show_bottom_bar: rawFooter.show_bottom_bar !== false,
       cta_title: rawFooter.cta_title || 'Mulai Perjalanan Belajar Anda',
       cta_description: rawFooter.cta_description || '',
       cta_primary: resolvePublicLink(rawFooter.cta_primary),
@@ -1580,6 +1627,13 @@ export function createPublicRouter(db, auth) {
       email: rawFooter.email || '',
       address: rawFooter.address || '',
       copyright_text: rawFooter.copyright_text || 'Arkanin. Hak cipta dilindungi.',
+      custom_code: {
+        enabled: Boolean(rawFooterCustom.enabled),
+        html: String(rawFooterCustom.html || ''),
+        css: String(rawFooterCustom.css || ''),
+        js: String(rawFooterCustom.js || ''),
+        min_height: Math.min(1200, Math.max(80, Number(rawFooterCustom.min_height || 120))),
+      },
       social_links: rawFooter.social_links || {},
       columns: (Array.isArray(rawFooter.columns) ? rawFooter.columns : []).map((col) => ({
         id: col.id,
@@ -1587,6 +1641,20 @@ export function createPublicRouter(db, auth) {
         links: (Array.isArray(col.links) ? col.links : []).map(resolvePublicLink).filter(Boolean),
       })),
       bottom_links: resolvedBottomLinks,
+    };
+
+    const mapPublicPost = (p) => {
+      const author = (db.users || []).find((u) => Number(u.id) === Number(p.author_id));
+      return {
+        id: p.id,
+        title: p.title,
+        slug: p.slug,
+        excerpt: p.excerpt || '',
+        url: `/${p.slug}`,
+        author_name: author?.name || 'Tim Arkanin',
+        created_at: p.created_at || p.updated_at,
+        updated_at: p.updated_at || p.created_at,
+      };
     };
 
     const sections = [...(db.landingLayout?.sections || [])]
@@ -1606,23 +1674,36 @@ export function createPublicRouter(db, auth) {
         } else if (sec.type === 'featured_programs' || sec.type === 'exam_cta') {
           d.cta = resolvePublicLink(d.cta);
         } else if (sec.type === 'content_showcase') {
-          d.pages = (Array.isArray(d.page_ids) ? d.page_ids : [])
-            .map((pid) => publishedPages.find((p) => Number(p.id) === Number(pid)))
-            .filter(Boolean)
-            .map((p) => ({
-              id: p.id,
-              title: p.title,
-              slug: p.slug,
-              excerpt: p.excerpt || '',
-              url: `/${p.slug}`,
-              updated_at: p.updated_at || p.created_at,
-            }));
+          const sourceMode = d.source_mode === 'latest' ? 'latest' : 'manual';
+          const displayStyle = d.display_style === 'list' ? 'list' : 'cards';
+          const limit = Math.min(12, Math.max(1, Number(d.limit || 6)));
+          d.source_mode = sourceMode;
+          d.display_style = displayStyle;
+          d.limit = limit;
+
+          if (sourceMode === 'latest') {
+            d.pages = [...publishedPages]
+              .sort(
+                (a, b) =>
+                  new Date(b.updated_at || b.created_at || 0).getTime() -
+                  new Date(a.updated_at || a.created_at || 0).getTime()
+              )
+              .slice(0, limit)
+              .map(mapPublicPost);
+          } else {
+            d.pages = (Array.isArray(d.page_ids) ? d.page_ids : [])
+              .map((pid) => publishedPages.find((p) => Number(p.id) === Number(pid)))
+              .filter(Boolean)
+              .slice(0, limit)
+              .map(mapPublicPost);
+          }
         }
         return {
           id: sec.id,
           type: sec.type,
           name: sec.name,
           order: sec.order,
+          column_span: sec.column_span === 'half' || sec.column_span === 'third' ? sec.column_span : 'full',
           data: d,
         };
       });
@@ -1632,6 +1713,8 @@ export function createPublicRouter(db, auth) {
       {
         updated_at: db.landingLayout?.updated_at || null,
         branding,
+        announcement_bar,
+        popups,
         footer,
         sections,
       },

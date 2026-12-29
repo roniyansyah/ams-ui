@@ -18,6 +18,7 @@ import {
 import { apiClient } from '@/lib/api';
 import { getErrorMessage } from '@/lib/get-error-message';
 import { alertActions } from '@/store/useAlertStore';
+import { ComponentFloatingPanel } from '../ComponentToolsShared/FloatingPanel';
 
 interface CertificateTemplate {
   id: number;
@@ -30,6 +31,7 @@ interface CertificateTemplate {
   min_cbt_score: number;
   min_attendance_percentage: number;
   requires_manual_approval: boolean;
+  allow_shared_serial?: boolean;
   is_active: boolean;
   certificates_count?: number;
   program?: { id: number; name: string } | null;
@@ -54,6 +56,7 @@ export default function ComponentCertificatesView() {
     min_cbt_score: 60,
     min_attendance_percentage: 80,
     requires_manual_approval: true,
+    allow_shared_serial: false,
     is_active: true,
   });
 
@@ -90,6 +93,7 @@ export default function ComponentCertificatesView() {
       min_cbt_score: 60,
       min_attendance_percentage: 80,
       requires_manual_approval: true,
+      allow_shared_serial: false,
       is_active: true,
     });
     setModalOpen(true);
@@ -107,6 +111,7 @@ export default function ComponentCertificatesView() {
       min_cbt_score: Number(tpl.min_cbt_score),
       min_attendance_percentage: Number(tpl.min_attendance_percentage),
       requires_manual_approval: tpl.requires_manual_approval,
+      allow_shared_serial: Boolean(tpl.allow_shared_serial),
       is_active: tpl.is_active,
     });
     setModalOpen(true);
@@ -126,6 +131,7 @@ export default function ComponentCertificatesView() {
         min_cbt_score: Number(form.min_cbt_score),
         min_attendance_percentage: Number(form.min_attendance_percentage),
         requires_manual_approval: form.requires_manual_approval,
+        allow_shared_serial: form.allow_shared_serial,
         is_active: form.is_active,
       };
       if (editing) {
@@ -155,39 +161,49 @@ export default function ComponentCertificatesView() {
     }
   };
 
+  const activeFilterCount = search.trim() ? 1 : 0;
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-6 pb-20">
+      <div className="rounded-xl border border-chart-4/30 bg-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
+          <p className="text-[11px] font-mono uppercase tracking-widest text-chart-4">
+            Component Tools
+          </p>
+          <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground mt-1">
             Certificate Templates
           </h2>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground mt-1">
             Kelola master desain template sertifikat, format seri ({'{PREFIX}/{YYYY}/{MM}/{CODE}'}), syarat kelulusan CBT/presensi, serta mode persetujuan.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="rounded-lg border border-chart-4/25 bg-chart-4/10 px-3 py-1.5 text-xs font-medium text-chart-4 tabular-nums">
+            {templates.length} Template
+          </div>
           <Button variant="outline" onClick={() => void loadData()} disabled={isLoading} className="min-h-10">
             <RefreshCw className={`size-4 mr-1.5 ${isLoading ? 'animate-spin' : ''}`} /> Segarkan
           </Button>
-          <Button onClick={openCreate} className="min-h-10">
+          <Button onClick={openCreate} className="min-h-10 bg-chart-4 text-white hover:bg-chart-4/90">
             <Plus className="size-4 mr-1.5" /> Buat Template
           </Button>
         </div>
       </div>
 
-      {/* Search */}
-      <div className="rounded-xl border border-border bg-card p-4">
-        <div className="relative max-w-sm">
-          <Search className="absolute left-3 top-3 size-4 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nama template, prefix seri, atau penanda tangan..."
-            className="pl-9 min-h-10 bg-background"
-          />
+      {activeFilterCount > 0 && (
+        <div className="flex items-center justify-between rounded-lg border border-chart-4/25 bg-chart-4/5 px-3.5 py-2 text-xs text-muted-foreground">
+          <span>
+            Filter aktif: pencarian <strong className="text-foreground">&ldquo;{search.trim()}&rdquo;</strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => setSearch('')}
+            className="font-medium text-chart-4 hover:underline"
+          >
+            Reset
+          </button>
         </div>
-      </div>
+      )}
 
       {/* Templates Grid */}
       {isLoading ? (
@@ -195,18 +211,18 @@ export default function ComponentCertificatesView() {
           Memuat master template sertifikat...
         </div>
       ) : templates.length === 0 ? (
-        <div className="rounded-xl border border-border bg-card p-10 text-center text-sm text-muted-foreground">
-          Belum ada master template sertifikat. Klik &ldquo;Buat Template&rdquo; untuk membuat yang pertama.
+        <div className="rounded-xl border border-dashed border-chart-4/30 bg-card p-10 text-center text-sm text-muted-foreground">
+          Belum ada master template sertifikat. Klik &ldquo;Buat Template&rdquo; atau tombol + di kanan bawah untuk membuat yang pertama.
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {templates.map((tpl) => (
-            <div key={tpl.id} className="rounded-xl border border-border bg-card p-5 flex flex-col justify-between gap-4">
+            <div key={tpl.id} className="rounded-xl border border-border bg-card p-5 flex flex-col justify-between gap-4 transition-colors hover:border-chart-4/40">
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <div className="size-9 rounded-lg border border-border bg-muted flex items-center justify-center shrink-0">
-                      <Award className="size-4 text-foreground" />
+                    <div className="size-9 rounded-lg border border-chart-4/25 bg-chart-4/10 flex items-center justify-center shrink-0">
+                      <Award className="size-4 text-chart-4" />
                     </div>
                     <div>
                   <h3 className="font-semibold text-sm text-foreground">{tpl.name}</h3>
@@ -247,11 +263,17 @@ export default function ComponentCertificatesView() {
                     <span>Penanda Tangan</span>
                     <span className="text-foreground">{tpl.signer_name}</span>
                   </div>
+                  <div className="flex justify-between">
+                    <span>Format Nomor Seri</span>
+                    <span className="font-mono text-[10px] text-foreground">
+                      {tpl.allow_shared_serial ? 'Shared Serial' : 'Unik per Siswa'}
+                    </span>
+                  </div>
                 </div>
               </div>
 
               <div className="flex items-center justify-between border-t border-border pt-3 text-xs">
-                <span className="text-muted-foreground">{tpl.certificates_count ?? 0} sertifikat terbit</span>
+                <span className="text-muted-foreground tabular-nums">{tpl.certificates_count ?? 0} sertifikat terbit</span>
                 <div className="flex items-center gap-1.5">
                   <Button variant="ghost" size="icon" onClick={() => openEdit(tpl)} className="size-8">
                     <Edit2 className="size-3.5" />
@@ -316,6 +338,9 @@ export default function ComponentCertificatesView() {
                     onChange={(e) => setForm((p) => ({ ...p, serial_prefix: e.target.value }))}
                     placeholder="ARK/PRG"
                   />
+                  <p className="text-[10px] font-mono text-muted-foreground">
+                    Pola: {form.serial_prefix || 'ARK'}/{'{YEAR}'}/{'{MONTH}'}/{'{ID}'}
+                  </p>
                 </div>
               </div>
 
@@ -383,6 +408,19 @@ export default function ComponentCertificatesView() {
               </div>
 
               <div className="flex items-center justify-between rounded-lg border border-border p-3">
+                <div>
+                  <div className="text-xs font-semibold text-foreground">Izinkan Shared Serial Number</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Satu nomor seri kolektif per batch/program (matikan untuk nomor unik tiap peserta).
+                  </div>
+                </div>
+                <Switch
+                  checked={form.allow_shared_serial}
+                  onCheckedChange={(checked) => setForm((p) => ({ ...p, allow_shared_serial: checked }))}
+                />
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border border-border p-3">
                 <div className="text-xs font-semibold text-foreground">Aktifkan Template</div>
                 <Switch
                   checked={form.is_active}
@@ -402,6 +440,29 @@ export default function ComponentCertificatesView() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ComponentFloatingPanel
+        accent="chart-4"
+        title="Cari & Aksi Template"
+        activeFilterCount={activeFilterCount}
+        onRefresh={() => void loadData()}
+        onReset={() => setSearch('')}
+        onPrimaryAction={openCreate}
+        primaryLabel="Buat Template Sertifikat"
+      >
+        <div className="space-y-1.5">
+          <Label className="text-[11px] font-medium text-muted-foreground">Cari Template</Label>
+          <div className="relative">
+            <Search className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Nama, prefix seri, penanda tangan..."
+              className="pl-8 h-9 text-xs bg-background"
+            />
+          </div>
+        </div>
+      </ComponentFloatingPanel>
     </div>
   );
 }

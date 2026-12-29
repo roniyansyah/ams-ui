@@ -15,6 +15,10 @@ import {
   UserCheck,
   Video,
   MapPin,
+  ArrowLeftRight,
+  Camera,
+  CalendarDays,
+  List as ListIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -29,6 +33,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { apiService } from '@/lib/api';
+import { ComponentFloatingPanel } from '../ComponentToolsShared/FloatingPanel';
 
 interface ScheduleDefinition {
   id: number;
@@ -56,6 +61,9 @@ interface ClassSession {
   session_token?: string | null;
   qr_payload?: string | null;
   virtual_meeting_url?: string | null;
+  class_name?: string | null;
+  whatsapp_group_name?: string | null;
+  documentation_photo_url?: string | null;
   program?: { id: number; name: string } | null;
   branch?: { id: number; name: string; code: string } | null;
   physical_room?: { id: number; room_name: string; room_number: string } | null;
@@ -166,11 +174,21 @@ export default function ComponentSchedulesView() {
     physical_room_id: '',
     mentor_id: '',
     title: '',
+    class_name: '',
+    whatsapp_group_name: '',
     meeting_number: 1,
     scheduled_start: '',
     scheduled_end: '',
     virtual_meeting_url: '',
   });
+  const [sessionViewMode, setSessionViewMode] = useState<'list' | 'calendar'>('list');
+  const [filterMentorId, setFilterMentorId] = useState('all');
+  const [filterProgramId, setFilterProgramId] = useState('all');
+  const [transferTarget, setTransferTarget] = useState<ClassSession | null>(null);
+  const [transferMentorId, setTransferMentorId] = useState('');
+  const [transferReason, setTransferReason] = useState('');
+  const [photoTarget, setPhotoTarget] = useState<ClassSession | null>(null);
+  const [photoUrl, setPhotoUrl] = useState('');
 
   // Live QR/PIN & Control Modals
   const [qrModalSession, setQrModalSession] = useState<ClassSession | null>(null);
@@ -327,6 +345,51 @@ export default function ComponentSchedulesView() {
     }
   };
 
+  const handleTransferMentorSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transferTarget || !transferMentorId) return;
+    try {
+      await apiService.assessment.transferSessionMentor(transferTarget.id, {
+        new_mentor_id: Number(transferMentorId),
+        reason: transferReason.trim() || 'Pengalihan mentor pengganti oleh Admin',
+      });
+      setTransferTarget(null);
+      setTransferMentorId('');
+      setTransferReason('');
+      await fetchData();
+    } catch (err: any) {
+      alert(err?.response?.data?.message || err?.message || 'Gagal mengalihkan mentor.');
+    }
+  };
+
+  const handleSaveDocPhoto = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!photoTarget || !photoUrl.trim()) return;
+    try {
+      await apiService.assessment.saveSessionDocPhoto(photoTarget.id, {
+        documentation_photo_url: photoUrl.trim(),
+      });
+      setPhotoTarget(null);
+      setPhotoUrl('');
+      await fetchData();
+    } catch (err: any) {
+      alert(err?.response?.data?.message || err?.message || 'Gagal menyimpan foto dokumentasi.');
+    }
+  };
+
+  const filteredSessions = sessions.filter((s) => {
+    if (filterMentorId !== 'all' && String(s.mentor?.id ?? '') !== filterMentorId) return false;
+    if (filterProgramId !== 'all' && String(s.program?.id ?? '') !== filterProgramId) return false;
+    return true;
+  });
+
+  const sessionsByDate = filteredSessions.reduce<Record<string, ClassSession[]>>((acc, s) => {
+    const dayKey = s.scheduled_start ? new Date(s.scheduled_start).toLocaleDateString('id-ID', { weekday: 'long', day: '2-digit', month: 'short', year: 'numeric' }) : 'Tanpa Tanggal';
+    if (!acc[dayKey]) acc[dayKey] = [];
+    acc[dayKey].push(s);
+    return acc;
+  }, {});
+
   const filteredRoomsForSession = rooms.filter((r) => {
     if (!sessionForm.branch_id) return true;
     return !r.branch_id || Number(r.branch_id) === Number(sessionForm.branch_id);
@@ -354,11 +417,33 @@ export default function ComponentSchedulesView() {
     );
   };
 
+  const openPrimaryScheduleAction = () => {
+    if (activeTab === 'definitions') {
+      setEditingDef(null);
+      setDefForm({
+        title: '',
+        description: '',
+        session_mode: 'offline_onsite',
+        duration_minutes: 60,
+        total_meetings: 4,
+        min_attendance_percentage: 80,
+        reschedule_deadline_hours: 24,
+        max_reschedule_count: 1,
+        allow_dynamic_qr: true,
+        allow_pin_checkin: true,
+      });
+      setIsDefModalOpen(true);
+    } else {
+      setSessionError(null);
+      setIsSessionModalOpen(true);
+    }
+  };
+
   return (
-    <div className="space-y-6 p-6">
-      <div className="rounded-xl border border-border bg-card p-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+    <div className="space-y-6 p-6 pb-24">
+      <div className="rounded-xl border border-chart-5/30 bg-card p-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
-          <p className="text-[11px] font-mono uppercase tracking-widest text-muted-foreground">Component Tool</p>
+          <p className="text-[11px] font-mono uppercase tracking-widest text-chart-5">Component Tools</p>
           <h1 className="font-serif text-2xl sm:text-3xl font-semibold tracking-tight text-foreground mt-1">
             Schedule Component &amp; Presensi Sesi
           </h1>
@@ -368,53 +453,30 @@ export default function ComponentSchedulesView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="rounded-lg border border-chart-5/25 bg-chart-5/10 px-3 py-1.5 text-xs font-medium text-chart-5 tabular-nums">
+            {definitions.length} Template · {sessions.length} Sesi
+          </div>
           <Button variant="outline" onClick={fetchData} className="min-h-11 sm:min-h-10 rounded-md">
             <RefreshCw className={`size-4 mr-1.5 ${isLoading ? 'animate-spin' : ''}`} /> Segarkan
           </Button>
-          {activeTab === 'definitions' ? (
-            <Button
-              onClick={() => {
-                setEditingDef(null);
-                setDefForm({
-                  title: '',
-                  description: '',
-                  session_mode: 'offline_onsite',
-                  duration_minutes: 60,
-                  total_meetings: 4,
-                  min_attendance_percentage: 80,
-                  reschedule_deadline_hours: 24,
-                  max_reschedule_count: 1,
-                  allow_dynamic_qr: true,
-                  allow_pin_checkin: true,
-                });
-                setIsDefModalOpen(true);
-              }}
-              className="min-h-11 sm:min-h-10 rounded-md"
-            >
-              <Plus className="size-4 mr-1.5" /> Buat Template Jadwal
-            </Button>
-          ) : (
-            <Button
-              onClick={() => {
-                setSessionError(null);
-                setIsSessionModalOpen(true);
-              }}
-              className="min-h-11 sm:min-h-10 rounded-md"
-            >
-              <Plus className="size-4 mr-1.5" /> Jadwalkan Sesi Kelas
-            </Button>
-          )}
+          <Button
+            onClick={openPrimaryScheduleAction}
+            className="min-h-11 sm:min-h-10 rounded-md bg-chart-5 text-white hover:bg-chart-5/90"
+          >
+            <Plus className="size-4 mr-1.5" />{' '}
+            {activeTab === 'definitions' ? 'Buat Template Jadwal' : 'Jadwalkan Sesi Kelas'}
+          </Button>
         </div>
       </div>
 
       {/* Sub-navigation Tabs */}
-      <div className="inline-flex rounded-lg border border-border bg-card p-1 gap-1">
+      <div className="inline-flex rounded-lg border border-chart-5/25 bg-card p-1 gap-1">
         <button
           type="button"
           onClick={() => setActiveTab('definitions')}
-          className={`px-4 py-2 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+          className={`px-4 py-2 rounded-md text-xs font-medium cursor-pointer transition-colors tabular-nums ${
             activeTab === 'definitions'
-              ? 'bg-primary text-primary-foreground'
+              ? 'bg-chart-5 text-white'
               : 'text-muted-foreground hover:text-foreground hover:bg-muted'
           }`}
         >
@@ -423,9 +485,9 @@ export default function ComponentSchedulesView() {
         <button
           type="button"
           onClick={() => setActiveTab('sessions')}
-          className={`px-4 py-2 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+          className={`px-4 py-2 rounded-md text-xs font-medium cursor-pointer transition-colors tabular-nums ${
             activeTab === 'sessions'
-              ? 'bg-primary text-primary-foreground'
+              ? 'bg-chart-5 text-white'
               : 'text-muted-foreground hover:text-foreground hover:bg-muted'
           }`}
         >
@@ -437,12 +499,12 @@ export default function ComponentSchedulesView() {
       {activeTab === 'definitions' && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {definitions.length === 0 ? (
-            <div className="col-span-full rounded-xl border border-dashed border-border bg-card p-10 text-center text-sm text-muted-foreground">
+            <div className="col-span-full rounded-xl border border-dashed border-chart-5/30 bg-card p-10 text-center text-sm text-muted-foreground">
               {isLoading ? 'Memuat template jadwal...' : 'Belum ada template komponen jadwal.'}
             </div>
           ) : (
             definitions.map((def) => (
-              <div key={def.id} className="rounded-xl border border-border bg-card p-5 flex flex-col justify-between gap-4">
+              <div key={def.id} className="rounded-xl border border-border bg-card p-5 flex flex-col justify-between gap-4 transition-colors hover:border-chart-5/40">
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="font-semibold text-foreground">{def.title}</h3>
@@ -522,6 +584,65 @@ export default function ComponentSchedulesView() {
 
       {/* TAB 2: CLASS SESSIONS */}
       {activeTab === 'sessions' && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <select value={filterProgramId} onChange={(e) => setFilterProgramId(e.target.value)} className="h-8 rounded-md border border-input bg-background px-2.5 text-xs">
+                <option value="all">Semua Program</option>
+                {programs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+              <select value={filterMentorId} onChange={(e) => setFilterMentorId(e.target.value)} className="h-8 rounded-md border border-input bg-background px-2.5 text-xs">
+                <option value="all">Semua Mentor</option>
+                {mentors.map((m) => (
+                  <option key={m.id} value={m.user?.id || m.user_id}>{m.user?.name || `Mentor #${m.id}`}</option>
+                ))}
+              </select>
+            </div>
+            <div className="inline-flex rounded-md border border-border bg-muted p-0.5">
+              <button
+                type="button"
+                onClick={() => setSessionViewMode('list')}
+                className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium ${sessionViewMode === 'list' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}
+              >
+                <ListIcon className="size-3.5" /> List
+              </button>
+              <button
+                type="button"
+                onClick={() => setSessionViewMode('calendar')}
+                className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium ${sessionViewMode === 'calendar' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}
+              >
+                <CalendarDays className="size-3.5" /> Kalender
+              </button>
+            </div>
+          </div>
+
+          {sessionViewMode === 'calendar' ? (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+              {Object.keys(sessionsByDate).length === 0 ? (
+                <div className="col-span-full rounded-xl border border-dashed border-border bg-card p-10 text-center text-xs text-muted-foreground">
+                  Tidak ada sesi pada filter ini.
+                </div>
+              ) : (
+                Object.entries(sessionsByDate).map(([dateLabel, items]) => (
+                  <div key={dateLabel} className="rounded-xl border border-border bg-card p-4 space-y-2.5">
+                    <p className="text-xs font-bold text-chart-5 border-b border-border pb-2">{dateLabel}</p>
+                    {items.map((s) => (
+                      <div key={s.id} className="rounded-lg border border-border bg-muted/40 p-2.5 text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-foreground truncate">{s.title}</span>
+                          <Badge variant="outline" className="text-[10px] font-mono">{s.status}</Badge>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground tabular-nums">
+                          {new Date(s.scheduled_start).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} – {new Date(s.scheduled_end).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+                          {' · '}{s.mentor?.name || '-'}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                ))
+              )}
+            </div>
+          ) : (
         <div className="rounded-xl border border-border bg-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -535,24 +656,28 @@ export default function ComponentSchedulesView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {sessions.length === 0 ? (
+                {filteredSessions.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="px-4 py-10 text-center text-muted-foreground">
                       {isLoading ? 'Memuat sesi kelas...' : 'Belum ada sesi kelas terjadwal.'}
                     </td>
                   </tr>
                 ) : (
-                  sessions.map((s) => (
+                  filteredSessions.map((s) => (
                     <tr key={s.id} className="hover:bg-muted/50 transition-colors">
                       <td className="px-4 py-3">
                         <div className="font-medium text-foreground">
                           {s.title} <span className="font-mono text-xs text-muted-foreground">(#{s.meeting_number})</span>
                         </div>
-                        <div className="text-xs text-muted-foreground">{s.program?.name || 'Sesi Mandiri'}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {s.program?.name || 'Sesi Mandiri'}
+                          {s.class_name ? ` · Kelas ${s.class_name}` : ''}
+                          {s.whatsapp_group_name ? ` · WA: ${s.whatsapp_group_name}` : ''}
+                        </div>
                       </td>
                       <td className="px-4 py-3 font-mono text-xs">
                         <div>{new Date(s.scheduled_start).toLocaleDateString('id-ID')}</div>
-                        <div className="text-muted-foreground">
+                        <div className="text-muted-foreground tabular-nums">
                           {new Date(s.scheduled_start).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
                           {' - '}
                           {new Date(s.scheduled_end).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
@@ -566,12 +691,17 @@ export default function ComponentSchedulesView() {
                         </div>
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <Badge className="bg-muted text-foreground border-border font-mono">{s.status}</Badge>
                           {s.checkin_pin && (
-                            <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-[#E1F3FE] text-[#1F6C9F] border border-[#C5E4FA]">
+                            <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-chart-3/15 text-chart-3 border border-chart-3/30">
                               PIN {s.checkin_pin}
                             </span>
+                          )}
+                          {s.documentation_photo_url && (
+                            <Badge variant="outline" className="text-[10px] border-chart-2/30 text-chart-2">
+                              <Camera className="size-2.5 mr-1" /> Foto Ada
+                            </Badge>
                           )}
                         </div>
                       </td>
@@ -580,6 +710,24 @@ export default function ComponentSchedulesView() {
                           <Button size="sm" variant="default" onClick={() => handleStartSession(s)} className="h-8 text-xs">
                             {s.checkin_pin ? <QrCode className="size-3.5 mr-1" /> : <Play className="size-3.5 mr-1" />}
                             {s.checkin_pin ? 'QR & PIN' : 'Buka Sesi'}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            title="Transfer Mentor Pengganti"
+                            onClick={() => { setTransferTarget(s); setTransferMentorId(''); setTransferReason(''); }}
+                            className="h-8 text-xs"
+                          >
+                            <ArrowLeftRight className="size-3.5 mr-1" /> Mentor
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            title="Upload Foto Dokumentasi (Opsional)"
+                            onClick={() => { setPhotoTarget(s); setPhotoUrl(s.documentation_photo_url || ''); }}
+                            className="h-8 text-xs"
+                          >
+                            <Camera className="size-3.5" />
                           </Button>
                           <Button
                             size="sm"
@@ -607,6 +755,8 @@ export default function ComponentSchedulesView() {
               </tbody>
             </table>
           </div>
+        </div>
+          )}
         </div>
       )}
 
@@ -741,6 +891,22 @@ export default function ComponentSchedulesView() {
                   value={sessionForm.title}
                   onChange={(e) => setSessionForm((p) => ({ ...p, title: e.target.value }))}
                   placeholder="Contoh: Sesi 1 - Aljabar Dasar"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Nama Kelas (Opsional)</Label>
+                <Input
+                  value={sessionForm.class_name}
+                  onChange={(e) => setSessionForm((p) => ({ ...p, class_name: e.target.value }))}
+                  placeholder="Contoh: Kelas Intensif A"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Nama Grup WhatsApp (Opsional)</Label>
+                <Input
+                  value={sessionForm.whatsapp_group_name}
+                  onChange={(e) => setSessionForm((p) => ({ ...p, whatsapp_group_name: e.target.value }))}
+                  placeholder="Contoh: WA UTBK Batch 1"
                 />
               </div>
 
@@ -1025,6 +1191,112 @@ export default function ComponentSchedulesView() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Fallback Mentor Transfer Modal */}
+      <Dialog open={Boolean(transferTarget)} onOpenChange={(o) => !o && setTransferTarget(null)}>
+        <DialogContent className="max-w-md border border-border bg-card rounded-xl">
+          <DialogHeader>
+            <DialogTitle className="font-serif text-xl">Transfer Mentor Pengganti</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleTransferMentorSubmit} className="space-y-4">
+            <p className="text-xs text-muted-foreground">
+              Sesi: <strong className="text-foreground">{transferTarget?.title}</strong> (Mentor saat ini: {transferTarget?.mentor?.name || '-'})
+            </p>
+            <div className="space-y-1.5">
+              <Label>Mentor Pengganti *</Label>
+              <select
+                required
+                value={transferMentorId}
+                onChange={(e) => setTransferMentorId(e.target.value)}
+                className="w-full h-10 rounded-md border border-input bg-background px-3 text-xs"
+              >
+                <option value="">-- Pilih Mentor Pengganti --</option>
+                {mentors.map((m) => (
+                  <option key={m.id} value={m.user?.id || m.user_id}>{m.user?.name || `Mentor #${m.id}`}</option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Alasan Pengalihan</Label>
+              <Input value={transferReason} onChange={(e) => setTransferReason(e.target.value)} placeholder="Contoh: Mentor berhalangan hadir" className="text-xs" />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setTransferTarget(null)}>Batal</Button>
+              <Button type="submit" className="bg-chart-5 text-white hover:bg-chart-5/90">Alihkan Mentor</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Optional Documentation Photo Modal */}
+      <Dialog open={Boolean(photoTarget)} onOpenChange={(o) => !o && setPhotoTarget(null)}>
+        <DialogContent className="max-w-md border border-border bg-card rounded-xl">
+          <DialogHeader>
+            <DialogTitle className="font-serif text-xl">Foto Dokumentasi Sesi (Opsional)</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSaveDocPhoto} className="space-y-4">
+            <p className="text-xs text-muted-foreground">
+              Tautan foto dokumentasi untuk <strong>{photoTarget?.title}</strong>. Akan muncul di <strong>Monitor &gt; Schedule Evaluation</strong>.
+            </p>
+            <div className="space-y-1.5">
+              <Label>URL Foto Dokumentasi *</Label>
+              <Input
+                type="url"
+                required
+                value={photoUrl}
+                onChange={(e) => setPhotoUrl(e.target.value)}
+                placeholder="https://..."
+                className="text-xs font-mono"
+              />
+            </div>
+            {photoUrl && (
+              <div className="overflow-hidden rounded-lg border border-border bg-muted">
+                <img src={photoUrl} alt="Dokumentasi sesi" className="h-40 w-full object-cover" />
+              </div>
+            )}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setPhotoTarget(null)}>Batal</Button>
+              <Button type="submit" className="bg-chart-2 text-white hover:bg-chart-2/90">Simpan Foto</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <ComponentFloatingPanel
+        accent="chart-5"
+        title="Navigasi & Aksi Jadwal"
+        onRefresh={() => void fetchData()}
+        onPrimaryAction={openPrimaryScheduleAction}
+        primaryLabel={activeTab === 'definitions' ? 'Buat Template Jadwal' : 'Jadwalkan Sesi Kelas'}
+      >
+        <div className="space-y-1.5">
+          <Label className="text-[11px] font-medium text-muted-foreground">Pindah Tampilan</Label>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('definitions')}
+              className={`rounded-md border px-2.5 py-2 text-[11px] font-medium transition-colors tabular-nums ${
+                activeTab === 'definitions'
+                  ? 'border-chart-5 bg-chart-5/15 text-chart-5'
+                  : 'border-border bg-background text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Template ({definitions.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('sessions')}
+              className={`rounded-md border px-2.5 py-2 text-[11px] font-medium transition-colors tabular-nums ${
+                activeTab === 'sessions'
+                  ? 'border-chart-5 bg-chart-5/15 text-chart-5'
+                  : 'border-border bg-background text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Sesi ({sessions.length})
+            </button>
+          </div>
+        </div>
+      </ComponentFloatingPanel>
     </div>
   );
 }

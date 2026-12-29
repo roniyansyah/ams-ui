@@ -18,8 +18,10 @@ import {
   Check,
   Flame,
   Radio,
+  Clock,
   SlidersHorizontal,
 } from 'lucide-react';
+import { alertActions } from '@/store/useAlertStore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -39,6 +41,9 @@ interface LiveAttemptItem {
   started_at: string;
   submitted_at?: string | null;
   score_total?: number | null;
+  tab_switch_count?: number;
+  extra_time_seconds?: number;
+  paused_at?: string | null;
   proctor_status: 'active' | 'idle' | 'warned' | 'disqualified' | 'completed' | 'paused';
   session?: {
     package?: {
@@ -219,7 +224,7 @@ export default function MonitorProctoringView() {
     switch (status) {
       case 'active':
         return (
-          <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px] animate-pulse">
+          <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px]">
             <Radio className="size-3 mr-1" /> AKTIF
           </Badge>
         );
@@ -419,13 +424,16 @@ export default function MonitorProctoringView() {
                   {att.session?.package?.name || 'Paket Ujian'}
                 </div>
 
-                <div className="flex items-center justify-between text-[10px] text-muted-foreground border-t border-border pt-2">
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground border-t border-border pt-2 tabular-nums">
                   <span>Mulai: {new Date(att.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                  {att.proctor_logs && att.proctor_logs.length > 0 && (
-                    <span className="text-amber-600 dark:text-amber-400 font-semibold flex items-center gap-1">
-                      <AlertTriangle className="size-3" /> {att.proctor_logs.length} Log
+                  <div className="flex items-center gap-2">
+                    {(att.extra_time_seconds ?? 0) > 0 && (
+                      <span className="text-chart-2 font-semibold">+{Math.round((att.extra_time_seconds ?? 0) / 60)}m</span>
+                    )}
+                    <span className={`font-semibold flex items-center gap-0.5 ${(att.tab_switch_count ?? 0) > 0 ? 'text-destructive' : 'text-muted-foreground'}`}>
+                      <AlertTriangle className="size-3" /> {att.tab_switch_count ?? 0} tab
                     </span>
-                  )}
+                  </div>
                 </div>
               </div>
 
@@ -459,6 +467,24 @@ export default function MonitorProctoringView() {
                     <Pause className="size-3" />
                   </Button>
                 )}
+
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={async () => {
+                    try {
+                      await apiService.assessment.attemptProctorAction(att.id, { action: 'extra_time', minutes: 10 });
+                      alertActions.success('Waktu Ditambah', '+10 menit diberikan ke peserta.');
+                      void fetchAttempts();
+                    } catch {
+                      alertActions.error('Gagal', 'Tidak dapat menambah waktu.');
+                    }
+                  }}
+                  className="h-7 px-2 text-[10px] bg-card hover:bg-muted border-border tabular-nums"
+                  title="Tambah Waktu +10 Menit"
+                >
+                  <Clock className="size-3 mr-0.5" />+10m
+                </Button>
 
                 <Button
                   variant="outline"

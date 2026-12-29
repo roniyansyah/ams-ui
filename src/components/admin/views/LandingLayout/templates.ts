@@ -16,12 +16,15 @@ export type SectionType =
   | 'content_showcase'
   | 'custom_code';
 
+export type ColumnSpan = 'full' | 'half' | 'third';
+
 export type SectionConfig = {
   id: string;
   type: SectionType;
   name: string;
   enabled: boolean;
   order: number;
+  column_span?: ColumnSpan;
   data: any;
 };
 
@@ -33,14 +36,61 @@ export type BrandingConfig = {
   show_icon_bg: boolean;
 };
 
+export type AnnouncementAccent = 'chart-2' | 'chart-3' | 'chart-4' | 'chart-5' | 'primary';
+
+export type AnnouncementBarConfig = {
+  enabled: boolean;
+  text: string;
+  accent: AnnouncementAccent;
+  cta: LinkConfig;
+  dismissible: boolean;
+  starts_at: string;
+  ends_at: string;
+  revision_key?: string;
+};
+
+export type PopupConfig = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  content_mode: 'visual' | 'custom_code';
+  style: 'modal' | 'slide_in' | 'floating_bar';
+  image_url: string;
+  title: string;
+  description: string;
+  cta: LinkConfig;
+  html: string;
+  css: string;
+  js: string;
+  min_height: number;
+  trigger: 'delay' | 'scroll' | 'exit_intent';
+  trigger_value: number;
+  frequency: 'always' | 'once_per_session' | 'once_per_day' | 'once_forever';
+  target_scope: 'home' | 'all' | 'custom';
+  target_paths: string[];
+  starts_at: string;
+  ends_at: string;
+};
+
 export type FooterColumn = {
   id: string;
   title: string;
   links: LinkConfig[];
 };
 
+export type FooterCustomCode = {
+  enabled: boolean;
+  html: string;
+  css: string;
+  js: string;
+  min_height: number;
+};
+
 export type FooterConfig = {
   show_cta_banner: boolean;
+  show_contact: boolean;
+  show_social: boolean;
+  show_bottom_bar: boolean;
   cta_title: string;
   cta_description: string;
   cta_primary: LinkConfig;
@@ -51,6 +101,7 @@ export type FooterConfig = {
   address: string;
   copyright_text: string;
   auto_include_footer_pages: boolean;
+  custom_code: FooterCustomCode;
   social_links: {
     facebook: string;
     instagram: string;
@@ -63,6 +114,9 @@ export type FooterConfig = {
   bottom_links: LinkConfig[];
 };
 
+export const MAX_SECTIONS = 40;
+export const MAX_POPUPS = 10;
+
 export const DEFAULT_BRANDING: BrandingConfig = {
   site_name: 'Arkanin',
   tagline: 'Platform Belajar Masa Depan',
@@ -71,8 +125,30 @@ export const DEFAULT_BRANDING: BrandingConfig = {
   show_icon_bg: true,
 };
 
+export const DEFAULT_ANNOUNCEMENT_BAR: AnnouncementBarConfig = {
+  enabled: false,
+  text: 'Pendaftaran Batch Terbaru Bootcamp SNBT & CPNS Telah Dibuka — Dapatkan Potongan Khusus Bulan Ini!',
+  accent: 'chart-4',
+  cta: { label: 'Lihat Program', source_type: 'route', page_id: null, url: '/programs' },
+  dismissible: true,
+  starts_at: '',
+  ends_at: '',
+  revision_key: 'rev-default-1',
+};
+
+export const DEFAULT_FOOTER_CUSTOM_CODE: FooterCustomCode = {
+  enabled: false,
+  html: '',
+  css: '',
+  js: '',
+  min_height: 120,
+};
+
 export const DEFAULT_FOOTER: FooterConfig = {
   show_cta_banner: true,
+  show_contact: true,
+  show_social: true,
+  show_bottom_bar: true,
   cta_title: 'Mulai Perjalanan Belajar Anda',
   cta_description:
     'Daftar sebagai student atau member untuk mengakses kelas terstruktur, atau telusuri katalog program kami sesuai kebutuhan belajar Anda.',
@@ -85,6 +161,7 @@ export const DEFAULT_FOOTER: FooterConfig = {
   address: 'Jakarta & Cabang Mitra Seluruh Indonesia',
   copyright_text: 'Arkanin. Hak cipta dilindungi.',
   auto_include_footer_pages: true,
+  custom_code: DEFAULT_FOOTER_CUSTOM_CODE,
   social_links: {
     facebook: 'https://facebook.com',
     instagram: 'https://instagram.com',
@@ -96,6 +173,56 @@ export const DEFAULT_FOOTER: FooterConfig = {
   columns: [],
   bottom_links: [],
 };
+
+export function createPresetPopup(mode: 'visual' | 'custom_code' = 'visual', index = 1): PopupConfig {
+  const uid = `popup-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  if (mode === 'custom_code') {
+    return {
+      id: uid,
+      name: `Pop-up Kode #${index}`,
+      enabled: false,
+      content_mode: 'custom_code',
+      style: 'modal',
+      image_url: '',
+      title: '',
+      description: '',
+      cta: { label: '', source_type: 'route', page_id: null, url: '/programs' },
+      html: `<div class="pp-wrap">\n  <span class="pp-tag">Info Spesial</span>\n  <h3 class="pp-title">Diskon 25% Batch Terbaru</h3>\n  <p class="pp-desc">Gunakan kesempatan mendaftar lebih awal dan dapatkan akses penuh kelas live serta tryout CBT.</p>\n  <a href="/programs" target="_top" class="pp-btn">Lihat Program →</a>\n</div>`,
+      css: `.pp-wrap { padding: 24px; text-align: center; }\n.pp-tag { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--accent); color: #fff; margin-bottom: 10px; }\n.pp-title { margin: 0 0 8px; font-size: 20px; font-weight: 800; color: var(--fg); }\n.pp-desc { margin: 0 0 18px; font-size: 13px; color: var(--muted); line-height: 1.5; }\n.pp-btn { display: inline-block; padding: 9px 18px; border-radius: 8px; font-size: 13px; font-weight: 700; text-decoration: none; background: var(--accent-blue); color: #fff; }`,
+      js: '',
+      min_height: 220,
+      trigger: 'delay',
+      trigger_value: 3,
+      frequency: 'once_per_session',
+      target_scope: 'home',
+      target_paths: [],
+      starts_at: '',
+      ends_at: '',
+    };
+  }
+  return {
+    id: uid,
+    name: `Pop-up Promo #${index}`,
+    enabled: false,
+    content_mode: 'visual',
+    style: 'modal',
+    image_url: '',
+    title: 'Daftar Batch Terbaru Sekarang!',
+    description: 'Dapatkan akses kelas terstruktur, mentor praktisi, dan tryout CBT bersistem IRT dengan potongan khusus bulan ini.',
+    cta: { label: 'Lihat Program', source_type: 'route', page_id: null, url: '/programs' },
+    html: '',
+    css: '',
+    js: '',
+    min_height: 240,
+    trigger: 'delay',
+    trigger_value: 4,
+    frequency: 'once_per_session',
+    target_scope: 'home',
+    target_paths: [],
+    starts_at: '',
+    ends_at: '',
+  };
+}
 
 export const SECTION_DESCRIPTIONS: Record<SectionType, string> = {
   hero: 'Bagian pembuka paling atas: badge, judul utama, subjudul, dan tombol aksi.',
@@ -361,6 +488,7 @@ export function createPresetSection(type: SectionType, order: number, template?:
       name: tpl.title,
       enabled: true,
       order,
+      column_span: 'full',
       data: {
         html: tpl.html,
         css: tpl.css,
@@ -377,6 +505,7 @@ export function createPresetSection(type: SectionType, order: number, template?:
       name: 'Hero Section Baru',
       enabled: true,
       order,
+      column_span: 'full',
       data: {
         badge_text: 'Platform Belajar',
         headline: 'Judul Utama Baru',
@@ -396,6 +525,7 @@ export function createPresetSection(type: SectionType, order: number, template?:
       name: 'Keunggulan Baru',
       enabled: true,
       order,
+      column_span: 'full',
       data: {
         items: [
           { id: 'f1', icon: 'BookOpen', title: 'Kurikulum Terupdate', desc: 'Materi sesuai standar industri.', accent: 'chart-2', link: { label: '', source_type: 'route', page_id: null, url: '/programs' } },
@@ -412,6 +542,7 @@ export function createPresetSection(type: SectionType, order: number, template?:
       name: 'Program Unggulan',
       enabled: true,
       order,
+      column_span: 'full',
       data: {
         title: 'Program Unggulan',
         subtitle: 'Pilihan terbaik untuk memulai belajar.',
@@ -427,6 +558,7 @@ export function createPresetSection(type: SectionType, order: number, template?:
       name: 'Banner CTA Ujian',
       enabled: true,
       order,
+      column_span: 'full',
       data: {
         title: 'Uji Kemampuanmu Sekarang',
         description: 'Ikuti ujian sertifikasi dan raih sertifikat kompetensi resmi.',
@@ -441,6 +573,7 @@ export function createPresetSection(type: SectionType, order: number, template?:
       name: 'Kenapa Memilih Arkanin',
       enabled: true,
       order,
+      column_span: 'full',
       data: {
         title: 'Kenapa Memilih Kami?',
         items: ['Akses materi fleksibel', 'Konsultasi langsung dengan mentor', 'Sertifikat kompetensi'],
@@ -456,12 +589,16 @@ export function createPresetSection(type: SectionType, order: number, template?:
   return {
     id: uid,
     type: 'content_showcase',
-    name: 'Blok Content Page',
+    name: 'Daftar Post Content Page',
     enabled: true,
     order,
+    column_span: 'full',
     data: {
-      title: 'Informasi & Panduan',
-      subtitle: 'Baca halaman informasi terbaru kami.',
+      title: 'Artikel & Informasi Terbaru',
+      subtitle: 'Daftar halaman informasi yang diterbitkan dari menu Content Page.',
+      source_mode: 'latest',
+      display_style: 'cards',
+      limit: 6,
       page_ids: [],
     },
   };
