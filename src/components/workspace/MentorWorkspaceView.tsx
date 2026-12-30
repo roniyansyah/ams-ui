@@ -95,9 +95,9 @@ export function MentorWorkspaceView() {
 
   if (loading && schedules.length === 0) {
     return (
-      <div className="py-20 flex flex-col items-center justify-center text-zinc-400 gap-3">
+      <div className="flex flex-col items-center justify-center gap-3 py-20 text-muted-foreground">
         <Loader2 className="size-8 animate-spin text-primary" />
-        <p className="text-sm">Memuat jadwal pengajar A-Teams…</p>
+        <p className="text-sm">Memuat jadwal pengajar…</p>
       </div>
     );
   }
@@ -108,49 +108,57 @@ export function MentorWorkspaceView() {
       onRefreshCalendar={() => void fetchData()}
       calendarNode={
         <div className="space-y-6">
-          {/* Non-Financial Mentor Teaching Summary (consolidated from /dashboard) */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 border-b border-border/70 pb-5">
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <Calendar className="size-3.5 text-primary" />
-                <span>Jadwal Hari Ini</span>
+          {/* Non-Financial Mentor Teaching Summary */}
+          <div className="grid grid-cols-2 gap-3 border-b border-chart-2/25 pb-5 lg:grid-cols-4">
+            <div className="rounded-xl border border-primary/20 bg-card p-3.5 transition-colors hover:border-primary/40">
+              <div className="flex items-center gap-2">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
+                  <Calendar className="size-4" />
+                </span>
+                <span className="text-xs font-medium text-muted-foreground">Jadwal Hari Ini</span>
               </div>
-              <p className="text-2xl font-bold tabular-nums text-foreground">
+              <p className="mt-2.5 text-2xl font-semibold tabular-nums text-foreground">
                 {stats.todayCount}{' '}
-                <span className="text-sm font-medium text-muted-foreground">Sesi</span>
+                <span className="text-sm font-normal text-primary">sesi</span>
               </p>
             </div>
 
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <Calendar className="size-3.5 text-amber-500" />
-                <span>Jadwal Mendatang</span>
+            <div className="rounded-xl border border-chart-4/20 bg-card p-3.5 transition-colors hover:border-chart-4/40">
+              <div className="flex items-center gap-2">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-chart-4/12 text-chart-4">
+                  <Calendar className="size-4" />
+                </span>
+                <span className="text-xs font-medium text-muted-foreground">Jadwal Mendatang</span>
               </div>
-              <p className="text-2xl font-bold tabular-nums text-foreground">
+              <p className="mt-2.5 text-2xl font-semibold tabular-nums text-foreground">
                 {stats.upcomingCount}{' '}
-                <span className="text-sm font-medium text-muted-foreground">Sesi</span>
+                <span className="text-sm font-normal text-chart-4">sesi</span>
               </p>
             </div>
 
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <CheckCircle2 className="size-3.5 text-emerald-500" />
-                <span>Sesi Terselesaikan</span>
+            <div className="rounded-xl border border-chart-3/20 bg-card p-3.5 transition-colors hover:border-chart-3/40">
+              <div className="flex items-center gap-2">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-chart-3/12 text-chart-3">
+                  <CheckCircle2 className="size-4" />
+                </span>
+                <span className="text-xs font-medium text-muted-foreground">Sesi Terselesaikan</span>
               </div>
-              <p className="text-2xl font-bold tabular-nums text-foreground">
+              <p className="mt-2.5 text-2xl font-semibold tabular-nums text-foreground">
                 {stats.completedCount}{' '}
-                <span className="text-sm font-medium text-muted-foreground">Sesi</span>
+                <span className="text-sm font-normal text-chart-3">sesi</span>
               </p>
             </div>
 
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <Clock className="size-3.5 text-sky-500" />
-                <span>Total Jam Mengajar</span>
+            <div className="rounded-xl border border-chart-2/20 bg-card p-3.5 transition-colors hover:border-chart-2/40">
+              <div className="flex items-center gap-2">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-chart-2/12 text-chart-2">
+                  <Clock className="size-4" />
+                </span>
+                <span className="text-xs font-medium text-muted-foreground">Total Jam Mengajar</span>
               </div>
-              <p className="text-2xl font-bold tabular-nums text-foreground">
+              <p className="mt-2.5 text-2xl font-semibold tabular-nums text-foreground">
                 {stats.teachingHoursLabel}{' '}
-                <span className="text-sm font-medium text-muted-foreground">Jam</span>
+                <span className="text-sm font-normal text-chart-2">jam</span>
               </p>
             </div>
           </div>
@@ -158,9 +166,12 @@ export function MentorWorkspaceView() {
           {/* Mentor Teaching Calendar */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-xl font-bold tracking-tight">Kalender Jadwal Mengajar</h2>
-              <span className="text-xs font-medium text-muted-foreground">
-                A-Teams Teaching Schedule
+              <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-foreground sm:text-xl">
+                <span className="size-2.5 shrink-0 rounded-sm bg-chart-2" aria-hidden="true" />
+                Kalender Jadwal Mengajar
+              </h2>
+              <span className="text-xs font-medium text-chart-2">
+                Jadwal mengajar mentor
               </span>
             </div>
 

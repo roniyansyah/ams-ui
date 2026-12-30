@@ -41,6 +41,7 @@ import {
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { apiService } from '@/lib/api';
+import { alertActions } from '@/store/useAlertStore';
 
 interface ExamSessionItem {
   id: number;
@@ -203,7 +204,7 @@ export default function MonitorSessionsView() {
         );
       }
     } catch (err: any) {
-      alert(err.message || 'Gagal merilis token sesi.');
+      alertActions.error('Gagal merilis token', err.message || 'Gagal merilis token sesi.');
     }
   };
 
@@ -230,7 +231,7 @@ export default function MonitorSessionsView() {
       setIsCreateModalOpen(false);
       fetchSessions();
     } catch (err: any) {
-      alert(err.message || 'Gagal menyimpan sesi ujian.');
+      alertActions.error('Gagal menyimpan sesi', err.message || 'Gagal menyimpan sesi ujian.');
     }
   };
 
@@ -240,7 +241,7 @@ export default function MonitorSessionsView() {
       await apiService.assessment.deleteSession(sessionId);
       fetchSessions();
     } catch (err: any) {
-      alert(err.message || 'Gagal menghapus sesi.');
+      alertActions.error('Gagal menghapus sesi', err.message || 'Gagal menghapus sesi.');
     }
   };
 
@@ -264,7 +265,7 @@ export default function MonitorSessionsView() {
       setIsProctorModalOpen(false);
       fetchSessions();
     } catch (err: any) {
-      alert(err.message || 'Gagal menugaskan pengawas.');
+      alertActions.error('Gagal menugaskan pengawas', err.message || 'Gagal menugaskan pengawas.');
     }
   };
 
@@ -275,7 +276,7 @@ export default function MonitorSessionsView() {
       fetchSessions();
       setIsProctorModalOpen(false);
     } catch (err: any) {
-      alert(err.message || 'Gagal menghapus penugasan.');
+      alertActions.error('Gagal menghapus penugasan', err.message || 'Gagal menghapus penugasan.');
     }
   };
 
@@ -307,7 +308,7 @@ export default function MonitorSessionsView() {
       if (res?.data) setRosterList(res.data);
       fetchSessions();
     } catch (err: any) {
-      alert(err.message || 'Gagal mendaftarkan peserta ke roster.');
+      alertActions.error('Gagal mendaftarkan roster', err.message || 'Gagal mendaftarkan peserta ke roster.');
     } finally {
       setIsRosterLoading(false);
     }

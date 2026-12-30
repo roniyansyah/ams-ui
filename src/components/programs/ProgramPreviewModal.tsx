@@ -109,7 +109,7 @@ export function ProgramPreviewModal({
 
   const handleCartClick = () => {
     if (isFree) {
-      alertActions.success(
+      alertActions.info(
         'Program gratis',
         'Program gratis dapat langsung diakses dari halaman detail tanpa keranjang.'
       );
@@ -176,22 +176,31 @@ export function ProgramPreviewModal({
         </button>
 
         {/* Pinned Header: stays fixed at top when body scrolls */}
-        <div className="shrink-0 border-b border-border bg-card px-5 pb-3.5 pr-24 pt-4 sm:px-6 sm:pb-4 sm:pr-24 sm:pt-5">
-          <DialogHeader className="space-y-1.5 text-left">
-            <DialogTitle className="text-base font-semibold leading-snug tracking-tight text-foreground sm:text-xl">
-              {program.name}
-            </DialogTitle>
-
+        <div className="relative shrink-0 border-b border-primary/20 bg-gradient-to-br from-primary/10 via-card to-chart-2/8 px-5 pb-3.5 pr-24 pt-4 sm:px-6 sm:pb-4 sm:pr-24 sm:pt-5">
+          <div className="h-1 w-full bg-gradient-to-r from-primary via-chart-2 to-chart-4 absolute inset-x-0 top-0" aria-hidden="true" />
+          <DialogHeader className="space-y-2 text-left">
             {metaLabels.length > 0 && (
-              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground sm:text-xs">
-                {metaLabels.map((label, idx) => (
-                  <span key={`${program.id}-preview-${label}`} className="inline-flex items-center gap-1.5">
-                    {idx > 0 && <span aria-hidden="true">·</span>}
-                    <span>{label}</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {metaLabels.map((label) => (
+                  <span
+                    key={`${program.id}-preview-${label}`}
+                    className={`rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                      label === program.category_type
+                        ? 'border-primary/30 bg-primary/12 text-primary'
+                        : label === program.delivery_mode
+                          ? 'border-chart-3/30 bg-chart-3/12 text-chart-3'
+                          : 'border-chart-2/25 bg-chart-2/10 text-chart-2'
+                    }`}
+                  >
+                    {label}
                   </span>
                 ))}
               </div>
             )}
+
+            <DialogTitle className="text-base font-bold leading-snug tracking-tight text-foreground sm:text-xl">
+              {program.name}
+            </DialogTitle>
           </DialogHeader>
         </div>
 
@@ -203,15 +212,15 @@ export function ProgramPreviewModal({
           </DialogDescription>
 
           {/* Price Summary */}
-          <div className="flex items-baseline justify-between gap-3 border-y border-border py-3">
-            <span className="text-xs font-medium text-muted-foreground">Biaya program</span>
+          <div className="flex items-baseline justify-between gap-3 rounded-xl border border-primary/25 bg-gradient-to-r from-primary/10 to-chart-2/8 px-4 py-3">
+            <span className="text-xs font-semibold text-primary">Biaya program</span>
             <div className="flex items-baseline gap-2 tabular-nums">
               {hasDiscount && (
                 <span className="text-xs text-muted-foreground line-through">
                   {formatCurrency(originalPrice)}
                 </span>
               )}
-              <span className="text-base font-semibold text-foreground sm:text-lg">
+              <span className={`text-base font-bold sm:text-lg ${isFree ? 'text-chart-3' : 'text-foreground'}`}>
                 {formatCurrency(salePrice)}
               </span>
             </div>
@@ -249,7 +258,7 @@ export function ProgramPreviewModal({
                         <span
                           className={`flex size-7 shrink-0 items-center justify-center rounded-lg ${
                             path.allUnlocked
-                              ? 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                              ? 'bg-chart-3/15 text-chart-3'
                               : 'bg-secondary text-muted-foreground'
                           }`}
                           title={
@@ -271,7 +280,7 @@ export function ProgramPreviewModal({
                             <span
                               className={
                                 path.allUnlocked
-                                  ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                                  ? 'font-semibold text-chart-3'
                                   : ''
                               }
                             >
@@ -323,7 +332,7 @@ export function ProgramPreviewModal({
                                   <ItemLockIcon
                                     className={`size-3.5 shrink-0 ${
                                       itemFree
-                                        ? 'text-emerald-600 dark:text-emerald-400'
+                                        ? 'text-chart-3'
                                         : 'text-muted-foreground/70'
                                     }`}
                                     aria-label={itemFree ? 'Akses gratis' : 'Terkunci'}

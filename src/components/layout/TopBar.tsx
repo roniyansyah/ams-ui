@@ -56,13 +56,55 @@ const iconMap: Record<string, any> = {
   Bell: Bell,
 };
 
-// Default desktop navigation items (icon-only with hover title)
+// Default desktop navigation items
 const DEFAULT_DESKTOP_NAV = [
   { name: 'Beranda', href: '/', icon: Home },
   { name: 'Workspace', href: '/workspace', icon: PanelsTopLeft },
   { name: 'Programs', href: '/programs', icon: LayoutGrid },
   { name: 'Store', href: '/store', icon: ShoppingBag },
 ];
+
+interface TopBarNavColor {
+  inactive: string;
+  active: string;
+  underline: string;
+}
+
+const TOPBAR_PALETTE_SWATCHES: TopBarNavColor[] = [
+  {
+    inactive: 'text-muted-foreground hover:bg-muted/80 hover:text-foreground',
+    active: 'bg-primary/10 font-semibold text-primary',
+    underline: 'bg-primary',
+  },
+  {
+    inactive: 'text-muted-foreground hover:bg-muted/80 hover:text-foreground',
+    active: 'bg-chart-2/12 font-semibold text-chart-2',
+    underline: 'bg-chart-2',
+  },
+  {
+    inactive: 'text-muted-foreground hover:bg-muted/80 hover:text-foreground',
+    active: 'bg-chart-3/12 font-semibold text-chart-3',
+    underline: 'bg-chart-3',
+  },
+  {
+    inactive: 'text-muted-foreground hover:bg-muted/80 hover:text-foreground',
+    active: 'bg-chart-4/12 font-semibold text-chart-4',
+    underline: 'bg-chart-4',
+  },
+  {
+    inactive: 'text-muted-foreground hover:bg-muted/80 hover:text-foreground',
+    active: 'bg-chart-5/12 font-semibold text-chart-5',
+    underline: 'bg-chart-5',
+  },
+];
+
+const getTopBarNavColor = (href: string, index: number): TopBarNavColor => {
+  if (href === '/' || href.startsWith('/workspace')) return TOPBAR_PALETTE_SWATCHES[0];
+  if (href.startsWith('/programs')) return TOPBAR_PALETTE_SWATCHES[1];
+  if (href.startsWith('/store')) return TOPBAR_PALETTE_SWATCHES[2];
+  if (href.startsWith('/notifications')) return TOPBAR_PALETTE_SWATCHES[3];
+  return TOPBAR_PALETTE_SWATCHES[index % TOPBAR_PALETTE_SWATCHES.length];
+};
 
 const TopBar = () => {
   const router = useRouter();
@@ -89,11 +131,8 @@ const TopBar = () => {
     can_claim: boolean;
   } | null>(null);
   const [mobileStatsOpen, setMobileStatsOpen] = useState(false);
-  const [notchCenterX, setNotchCenterX] = useState<number | null>(null);
   const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const mobilePanelRef = useRef<HTMLDivElement | null>(null);
-  const logoRef = useRef<HTMLAnchorElement | null>(null);
-  const notchTrackRef = useRef<HTMLDivElement | null>(null);
 
   const cartItems = useCartStore((s) => s.items);
   const storeCartItems = useCartStore((s) => s.storeItems);
@@ -194,6 +233,23 @@ const TopBar = () => {
     return `Rp.${new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(walletBalance)}`;
   }, [walletBalance]);
 
+  const formattedWalletCompact = useMemo(() => {
+    if (walletBalance === null) return '...';
+    const abs = Math.abs(walletBalance);
+    const sign = walletBalance < 0 ? '-' : '';
+    const formatShort = (value: number, suffix: string) => {
+      const rounded = value >= 100 ? Math.round(value) : Math.round(value * 10) / 10;
+      const text = Number.isInteger(rounded)
+        ? String(rounded)
+        : rounded.toLocaleString('id-ID', { maximumFractionDigits: 1 });
+      return `${sign}Rp ${text}${suffix}`;
+    };
+    if (abs >= 1_000_000_000) return formatShort(abs / 1_000_000_000, 'M');
+    if (abs >= 1_000_000) return formatShort(abs / 1_000_000, 'jt');
+    if (abs >= 1_000) return formatShort(abs / 1_000, 'rb');
+    return `${sign}Rp ${Math.round(abs).toLocaleString('id-ID')}`;
+  }, [walletBalance]);
+
   const formattedPoints = useMemo(() => {
     if (pointsBalance === null) return '...';
     return pointsBalance.toLocaleString('id-ID');
@@ -281,8 +337,8 @@ const TopBar = () => {
         badge: 'AMS',
         title: 'Arkanin',
         subtitle: 'Management System',
-        accentColor: 'text-[#9F2F2D] dark:text-rose-300',
-        badgeBg: 'bg-[#FDEBEC] text-[#9F2F2D] border-[#F8D0D3] dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/60',
+        accentColor: 'text-destructive',
+        badgeBg: 'border-destructive/30 bg-destructive/12 text-destructive',
       };
     }
     if (roles.includes('admin') || roles.includes('manajer_cabang')) {
@@ -290,8 +346,8 @@ const TopBar = () => {
         badge: 'ASA',
         title: 'Arkanin',
         subtitle: 'Super App',
-        accentColor: 'text-[#1F6C9F] dark:text-sky-300',
-        badgeBg: 'bg-[#E1F3FE] text-[#1F6C9F] border-[#C5E4FA] dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/60',
+        accentColor: 'text-chart-2',
+        badgeBg: 'border-chart-2/35 bg-chart-2/12 text-chart-2',
       };
     }
     if (roles.includes('finance') || roles.includes('keuangan')) {
@@ -299,8 +355,8 @@ const TopBar = () => {
         badge: 'ASD',
         title: 'Arkanin',
         subtitle: 'Super Diamond',
-        accentColor: 'text-[#1F6C9F] dark:text-sky-300',
-        badgeBg: 'bg-[#E1F3FE] text-[#1F6C9F] border-[#C5E4FA] dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/60',
+        accentColor: 'text-chart-5',
+        badgeBg: 'border-chart-5/35 bg-chart-5/12 text-chart-5',
       };
     }
     if (roles.includes('mentor')) {
@@ -308,8 +364,8 @@ const TopBar = () => {
         badge: 'A-Team',
         title: 'Arkanin',
         subtitle: 'Mentor Workspace',
-        accentColor: 'text-[#346538] dark:text-emerald-300',
-        badgeBg: 'bg-[#EDF3EC] text-[#346538] border-[#D5E5D3] dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60',
+        accentColor: 'text-chart-3',
+        badgeBg: 'border-chart-3/35 bg-chart-3/12 text-chart-3',
       };
     }
 
@@ -318,41 +374,10 @@ const TopBar = () => {
       badge: 'A+',
       title: 'Arkanin',
       subtitle: 'Student Plus',
-      accentColor: 'text-[#956400] dark:text-amber-300',
-      badgeBg: 'bg-[#FBF3DB] text-[#956400] border-[#F0E1B4] dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60',
+      accentColor: 'text-chart-4',
+      badgeBg: 'border-chart-4/35 bg-chart-4/15 text-chart-4',
     };
   }, [isAuthenticated, user]);
-
-  // Keep the mobile hanging notch centered directly beneath the logo
-  useEffect(() => {
-    if (!isAuthenticated || !mounted) {
-      setNotchCenterX(null);
-      return;
-    }
-    const updateNotchPosition = () => {
-      const logoEl = logoRef.current;
-      const trackEl = notchTrackRef.current;
-      if (!logoEl || !trackEl) return;
-      const logoRect = logoEl.getBoundingClientRect();
-      const trackRect = trackEl.getBoundingClientRect();
-      if (logoRect.width === 0 || trackRect.width === 0) return;
-      setNotchCenterX(logoRect.left - trackRect.left + logoRect.width / 2);
-    };
-    updateNotchPosition();
-    const logoEl = logoRef.current;
-    const trackEl = notchTrackRef.current;
-    const observer =
-      typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(updateNotchPosition)
-        : null;
-    if (observer && logoEl) observer.observe(logoEl);
-    if (observer && trackEl) observer.observe(trackEl);
-    window.addEventListener('resize', updateNotchPosition);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', updateNotchPosition);
-    };
-  }, [isAuthenticated, mounted, branding.badge, branding.subtitle]);
 
   return (
     <motion.header
@@ -362,181 +387,175 @@ const TopBar = () => {
       }}
       animate={hidden ? 'hidden' : 'visible'}
       transition={{ duration: 0.3, ease: 'easeInOut' }}
-      className={`fixed top-0 z-40 w-full transition-colors duration-200 ${
-        scrolled
-          ? 'bg-background border-b border-border'
-          : 'bg-background border-b border-border'
-      }`}
+      className={cn(
+        'fixed top-0 z-40 w-full bg-card transition-colors duration-200 md:border-b',
+        !isAuthenticated && 'border-b',
+        scrolled ? 'border-primary/30' : 'border-primary/20'
+      )}
     >
-      <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between px-3 sm:px-6 lg:px-8">
+      <div className="relative z-10 mx-auto flex h-16 w-full max-w-7xl items-center justify-between px-3 sm:px-6 lg:px-8">
         {/* Left: Branding Logo */}
-        <div className="flex items-center gap-2 sm:gap-3 md:gap-6">
+        <div className="flex items-center gap-2 sm:gap-3 md:gap-5">
           <Link
-            ref={logoRef}
             href="/"
             title="Arkanin Education Platform"
-            className="flex items-center gap-2 sm:gap-2.5 font-bold text-lg sm:text-xl tracking-tight group"
+            className="group flex items-center gap-2.5 text-lg font-bold tracking-tight sm:text-xl"
           >
-            <div className="relative flex items-center justify-center">
-              <div className="size-9 rounded-lg bg-card border border-border flex items-center justify-center font-serif font-semibold text-xl text-foreground transition-colors group-hover:border-foreground/30">
-                A
-              </div>
-              {branding.badge && (
-                <span
-                  className={`absolute -bottom-1 -right-2 rounded-full border px-1 text-[9px] font-mono font-bold uppercase tracking-tighter ${branding.badgeBg}`}
-                >
-                  {branding.badge}
-                </span>
-              )}
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary font-serif text-xl font-bold text-primary-foreground transition-colors duration-200 group-hover:bg-primary/90">
+              A
             </div>
             <div className="flex flex-col leading-none">
-              <div className="flex items-center gap-1">
-                <span className="text-foreground tracking-tight">Arkanin</span>
+              <div className="flex items-center gap-1.5">
+                <span className="tracking-tight text-foreground">Arkanin</span>
                 {branding.badge && (
-                  <span className={`font-black ${branding.accentColor}`}>
+                  <span
+                    className={cn(
+                      'rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-tight',
+                      branding.badgeBg
+                    )}
+                  >
                     {branding.badge}
                   </span>
                 )}
               </div>
               {branding.subtitle && (
-                <span className="text-[10px] font-medium text-muted-foreground hidden sm:block">
+                <span className="mt-0.5 hidden text-[10px] font-medium text-muted-foreground sm:block md:hidden xl:block">
                   {branding.subtitle}
                 </span>
               )}
             </div>
           </Link>
 
-          {/* Desktop Navigation: Active menu displays title, inactive menus are icon-only with sliding title on hover */}
-          {/* Posisi: Beranda, Workspace, Programs, Store */}
-          <nav className="hidden md:flex items-center gap-1 bg-muted p-1 rounded-lg border border-border transition-colors duration-200">
-            {navLinks.map((link) => {
-              const isActive =
-                pathname === link.href ||
-                (link.href !== '/' && pathname?.startsWith(link.href));
-              const Icon = link.icon;
+          {/* Thin vertical divider separating logo from desktop nav */}
+          <span
+            className="hidden h-5 w-px bg-border md:block"
+            aria-hidden="true"
+          />
 
-              return (
-                <Link
-                  key={link.href}
-                  href={link.href}
-                  className={cn(
-                    'group relative flex items-center h-9 px-2.5 rounded-md transition-colors duration-200 ease-out select-none overflow-hidden',
-                    isActive
-                      ? 'bg-primary text-primary-foreground font-semibold'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-card'
-                  )}
-                  aria-label={link.name}
-                  aria-current={isActive ? 'page' : undefined}
-                >
-                  <Icon className="size-5 shrink-0 transition-transform duration-300 group-hover:scale-110" />
-
-                  {/* Title: Always shown when active; for inactive items, slides out smoothly on hover */}
-                  <span
-                    className={cn(
-                      'overflow-hidden whitespace-nowrap text-xs font-semibold transition-all duration-300 ease-out transform',
-                      isActive
-                        ? 'max-w-[140px] opacity-100 ml-2 translate-x-0'
-                        : 'max-w-0 opacity-0 -translate-x-1 group-hover:max-w-[140px] group-hover:opacity-100 group-hover:ml-2 group-hover:translate-x-0'
-                    )}
-                  >
-                    {link.name}
-                  </span>
-                </Link>
+          {/* Desktop Navigation (Opsi 2 + 3): Flat wrapper without stacked border, soft active tint + bottom underline, sliding expand animation with Beranda fallback */}
+          <nav className="hidden items-center gap-1 md:flex">
+            {(() => {
+              const hasMatchedNav = navLinks.some((item) =>
+                item.href === '/'
+                  ? pathname === '/'
+                  : Boolean(pathname?.startsWith(item.href))
               );
-            })}
+
+              return navLinks.map((link, index) => {
+                const isActive =
+                  pathname === link.href ||
+                  (link.href !== '/' && pathname?.startsWith(link.href));
+                const isExpanded =
+                  isActive || (!hasMatchedNav && link.href === '/');
+                const Icon = link.icon;
+                const color = getTopBarNavColor(link.href, index);
+
+                return (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    className={cn(
+                      'group relative flex h-9 select-none items-center overflow-hidden rounded-lg px-2.5 transition-all duration-200 ease-out',
+                      isExpanded ? color.active : color.inactive
+                    )}
+                    aria-label={link.name}
+                    aria-current={isActive ? 'page' : undefined}
+                  >
+                    <Icon className="size-[18px] shrink-0 transition-transform duration-300 group-hover:scale-110" />
+
+                    <span
+                      className={cn(
+                        'transform overflow-hidden whitespace-nowrap text-xs font-semibold transition-all duration-300 ease-out',
+                        isExpanded
+                          ? 'ml-2 max-w-[140px] translate-x-0 opacity-100'
+                          : 'ml-0 max-w-0 -translate-x-1 opacity-0 group-hover:ml-2 group-hover:max-w-[140px] group-hover:translate-x-0 group-hover:opacity-100'
+                      )}
+                    >
+                      {link.name}
+                    </span>
+
+                    {isExpanded && (
+                      <span
+                        className={cn(
+                          'absolute bottom-0 left-2.5 right-2.5 h-0.5 rounded-full',
+                          color.underline
+                        )}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </Link>
+                );
+              });
+            })()}
           </nav>
         </div>
 
         {/* Right side items */}
-        <div className="flex items-center gap-2 sm:gap-2.5">
-          {/* Live Saldo, Point, Rank, EXP & Active Mission (Desktop) */}
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {/* Unified Compact Chip: Rank & Saldo (Desktop) -> opens full Rank, EXP, Saldo, Point & Mission dropdown */}
           {isAuthenticated && (
-            <div className="hidden md:flex items-center gap-1.5 shrink-0">
-              {/* Direct link to /saldo-dan-points */}
-              <Link
-                href="/saldo-dan-points"
-                title="Lihat Saldo & Poin"
-                className={cn(
-                  'inline-flex items-center gap-2 h-9 px-2.5 lg:px-3 rounded-xl border text-xs font-semibold tabular-nums transition-colors whitespace-nowrap shrink-0',
-                  pathname?.startsWith('/saldo-dan-points')
-                    ? 'border-amber-500/60 bg-amber-500/10 text-foreground'
-                    : 'border-border bg-muted/60 text-foreground hover:border-foreground/30 hover:bg-muted'
-                )}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Wallet className="size-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span>
-                    <span className="hidden lg:inline">Saldo </span>
-                    {formattedWallet}
-                  </span>
-                </span>
-                <span className="h-3.5 w-px bg-border" aria-hidden="true" />
-                <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-400">
-                  <Coins className="size-3.5 shrink-0" />
-                  <span>
-                    <span className="hidden lg:inline">Point </span>
-                    {formattedPoints}
-                  </span>
-                </span>
-              </Link>
-
-              {/* Complete Rank, EXP & Active Mission Dropdown (Desktop) */}
+            <div className="hidden shrink-0 items-center md:flex">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    aria-label="Buka ringkasan Rank, EXP, dan Mission"
+                    aria-label={`Ringkasan akun: ${rankTitle || 'Rank'}, Saldo ${formattedWallet}, Point ${formattedPoints}`}
                     className={cn(
-                      'relative inline-flex items-center gap-1.5 h-9 px-2.5 lg:px-3 rounded-xl border text-xs font-semibold tabular-nums transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                      pathname?.startsWith('/missions')
-                        ? 'border-indigo-500/60 bg-indigo-500/10 text-foreground'
-                        : 'border-border bg-muted/60 text-foreground hover:border-foreground/30 hover:bg-muted'
+                      'relative inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3 text-xs font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      pathname?.startsWith('/missions') || pathname?.startsWith('/saldo-dan-points')
+                        ? 'border-primary/40 bg-primary/10 text-foreground'
+                        : 'border-border bg-muted/40 text-foreground hover:border-primary/35 hover:bg-muted/70'
                     )}
                   >
-                    <Swords className="size-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                    <span>{rankTitle || '...'}</span>
-                    <span className="hidden lg:inline h-3.5 w-px bg-border" aria-hidden="true" />
-                    <span className="hidden lg:inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
-                      <Zap className="size-3 shrink-0" />
-                      {formattedExp} EXP
+                    <span className="inline-flex items-center gap-1.5">
+                      <Swords className="size-3.5 shrink-0 text-chart-2" />
+                      <span className="max-w-[96px] truncate">{rankTitle || '...'}</span>
                     </span>
-                    <ChevronDown className="size-3.5 text-muted-foreground shrink-0" />
+                    <span className="hidden h-3.5 w-px bg-border lg:inline" aria-hidden="true" />
+                    <span className="hidden items-center gap-1 text-chart-3 lg:inline-flex">
+                      <Wallet className="size-3.5 shrink-0" />
+                      <span className="text-foreground">{formattedWalletCompact}</span>
+                    </span>
+                    <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
                     {activeMission?.can_claim && (
                       <span
-                        className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-background bg-emerald-500"
+                        className="absolute right-0 top-0 flex size-2.5"
                         aria-label="Ada misi siap diklaim"
-                      />
+                      >
+                        <span className="absolute inline-flex size-full animate-ping rounded-full bg-chart-3 opacity-75" />
+                        <span className="relative inline-flex size-2.5 rounded-full border-2 border-background bg-chart-3" />
+                      </span>
                     )}
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
                   align="end"
                   sideOffset={10}
-                  className="w-[340px] p-2.5 border-border bg-popover text-popover-foreground space-y-2.5"
+                  className="w-[340px] space-y-2.5 rounded-xl border-border bg-popover p-2.5 text-popover-foreground"
                 >
                   {/* 1. Rank & EXP Hero Card -> /missions */}
                   <Link
                     href="/missions"
-                    className="block overflow-hidden rounded-xl bg-gradient-to-br from-indigo-950 via-zinc-900 to-amber-700 p-3.5 text-white transition-opacity hover:opacity-95"
+                    className="block overflow-hidden rounded-xl bg-primary p-3.5 text-primary-foreground transition-opacity hover:opacity-95"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <p className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                        <p className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-primary-foreground/85">
                           <Swords className="size-3" /> Gelar Rank Saat Ini
                         </p>
                         <p className="mt-0.5 text-lg font-bold leading-tight">
                           {rankTitle || 'Novice'}
                         </p>
                       </div>
-                      <div className="rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-right tabular-nums backdrop-blur-sm">
-                        <p className="text-[10px] text-zinc-300 leading-none">EXP</p>
-                        <p className="mt-0.5 text-sm font-bold text-amber-300 leading-none">
+                      <div className="rounded-lg bg-primary-foreground/15 px-2.5 py-1 text-right tabular-nums">
+                        <p className="text-[10px] leading-none text-primary-foreground/80">EXP</p>
+                        <p className="mt-0.5 text-sm font-bold leading-none">
                           {formattedExp}
                         </p>
                       </div>
                     </div>
                     <div className="mt-3 space-y-1">
-                      <div className="flex items-center justify-between text-[11px] text-zinc-200 tabular-nums">
+                      <div className="flex items-center justify-between text-[11px] text-primary-foreground/90 tabular-nums">
                         <span>
                           {nextRankTitle ? `Menuju ${nextRankTitle}` : 'Rank Tertinggi Tercapai'}
                         </span>
@@ -546,9 +565,9 @@ const TopBar = () => {
                             : '100%'}
                         </span>
                       </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-primary-foreground/25">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-300"
+                          className="h-full rounded-full bg-chart-4 transition-all duration-300"
                           style={{ width: `${rankProgressPct}%` }}
                         />
                       </div>
@@ -558,11 +577,11 @@ const TopBar = () => {
                   {/* 2. Saldo & Point 2-Col Card -> /saldo-dan-points */}
                   <Link
                     href="/saldo-dan-points"
-                    className="grid grid-cols-2 divide-x divide-border rounded-xl border border-border bg-background/80 p-2.5 transition-colors hover:bg-muted"
+                    className="grid grid-cols-2 divide-x divide-border rounded-xl border border-border bg-card p-2.5 transition-colors hover:border-primary/35 hover:bg-muted/60"
                   >
                     <div className="pr-2.5">
                       <p className="flex items-center gap-1 text-[10px] font-medium text-muted-foreground">
-                        <Wallet className="size-3 text-emerald-600 dark:text-emerald-400" />
+                        <Wallet className="size-3 text-chart-3" />
                         Saldo Wallet
                       </p>
                       <p className="mt-0.5 text-xs font-bold tabular-nums text-foreground">
@@ -571,10 +590,10 @@ const TopBar = () => {
                     </div>
                     <div className="pl-2.5">
                       <p className="flex items-center gap-1 text-[10px] font-medium text-muted-foreground">
-                        <Coins className="size-3 text-amber-600 dark:text-amber-400" />
+                        <Coins className="size-3 text-chart-4" />
                         Point Reward
                       </p>
-                      <p className="mt-0.5 text-xs font-bold tabular-nums text-amber-700 dark:text-amber-400">
+                      <p className="mt-0.5 text-xs font-bold tabular-nums text-chart-4">
                         {formattedPoints} Poin
                       </p>
                     </div>
@@ -586,8 +605,8 @@ const TopBar = () => {
                     className={cn(
                       'block rounded-xl border p-3 transition-colors',
                       activeMission?.can_claim
-                        ? 'border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/15'
-                        : 'border-border bg-background/80 hover:bg-muted'
+                        ? 'border-chart-3/40 bg-chart-3/12 hover:bg-chart-3/18'
+                        : 'border-border bg-card hover:border-primary/35 hover:bg-muted/60'
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -608,7 +627,7 @@ const TopBar = () => {
                         )}
                       </span>
                       {activeMission?.can_claim && (
-                        <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        <span className="rounded-md bg-chart-3 px-1.5 py-0.5 text-[10px] font-bold text-primary-foreground">
                           Siap Klaim
                         </span>
                       )}
@@ -622,7 +641,7 @@ const TopBar = () => {
                           <div
                             className={cn(
                               'h-full rounded-full transition-all duration-300',
-                              activeMission.can_claim ? 'bg-emerald-500' : 'bg-primary'
+                              activeMission.can_claim ? 'bg-chart-3' : 'bg-primary'
                             )}
                             style={{
                               width: `${Math.min(
@@ -638,7 +657,7 @@ const TopBar = () => {
                           <span className="text-muted-foreground">
                             Progres {activeMission.progress}/{activeMission.target}
                           </span>
-                          <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                          <span className="font-semibold text-chart-2">
                             +{activeMission.exp_reward} EXP
                             {activeMission.point_reward && activeMission.point_reward > 0
                               ? ` · +${activeMission.point_reward} Poin`
@@ -651,7 +670,7 @@ const TopBar = () => {
 
                   <DropdownMenuSeparator className="my-1" />
 
-                  <DropdownMenuItem asChild className="cursor-pointer justify-between font-semibold text-xs text-primary">
+                  <DropdownMenuItem asChild className="cursor-pointer justify-between rounded-lg text-xs font-semibold text-primary">
                     <Link href="/missions">
                       <span>Lihat Semua Misi &amp; Tangga Rank</span>
                       <ArrowRight className="size-3.5" />
@@ -669,8 +688,8 @@ const TopBar = () => {
               size="icon"
               asChild
               className={cn(
-                'rounded-xl size-10 text-muted-foreground hover:text-primary hover:bg-muted/60 transition-colors',
-                pathname === '/notifications' && 'text-primary bg-primary/10'
+                'rounded-xl size-10 text-muted-foreground hover:text-chart-4 hover:bg-muted/70 transition-colors',
+                pathname === '/notifications' && 'bg-chart-4/12 text-chart-4'
               )}
             >
               <Link href="/notifications" aria-label="Notifikasi">
@@ -711,13 +730,13 @@ const TopBar = () => {
               onClick={() => setCartOpen(true)}
               aria-label={cartCount > 0 ? `Keranjang (${cartCount} item)` : 'Keranjang'}
               className={cn(
-                'relative rounded-xl size-10 text-muted-foreground hover:text-primary hover:bg-muted/60 transition-colors',
-                cartCount > 0 && 'text-foreground'
+                'relative rounded-xl size-10 text-muted-foreground hover:text-chart-3 hover:bg-muted/70 transition-colors',
+                cartCount > 0 && 'text-chart-3'
               )}
             >
               <ShoppingCart className="size-5" />
               {cartCount > 0 && (
-                <span className="absolute right-1 top-1 inline-flex min-w-[18px] h-[18px] items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold leading-none tabular-nums text-primary-foreground">
+                <span className="absolute right-0.5 top-0.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold leading-none tabular-nums text-primary-foreground">
                   {cartCount > 99 ? '99+' : cartCount}
                 </span>
               )}
@@ -728,7 +747,7 @@ const TopBar = () => {
           </div>
 
           {/* Mode Toggle (Dark/Light) */}
-          <ModeToggle />
+          <ModeToggle className="size-10 rounded-xl text-muted-foreground hover:bg-muted/70 hover:text-foreground" />
 
           {/* 4. Avatar / User Dropdown */}
           {isAuthenticated ? (
@@ -736,7 +755,7 @@ const TopBar = () => {
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="ghost"
-                  className="relative size-10 rounded-full ring-2 ring-primary/20 hover:ring-primary/40 transition-all p-0"
+                  className="relative size-10 rounded-full ring-2 ring-border hover:ring-primary/50 transition-all p-0"
                 >
                   <Avatar className="size-9">
                     <AvatarImage
@@ -783,13 +802,13 @@ const TopBar = () => {
                 </DropdownMenuItem>
                 <DropdownMenuItem asChild>
                   <Link href="/orders" className="cursor-pointer font-medium">
-                    <ReceiptText className="mr-2.5 size-4 text-sky-600 dark:text-sky-400" />
+                    <ReceiptText className="mr-2.5 size-4 text-chart-2" />
                     <span>Order</span>
                   </Link>
                 </DropdownMenuItem>
                 <DropdownMenuItem asChild>
                   <Link href="/achievements" className="cursor-pointer font-medium">
-                    <Trophy className="mr-2.5 size-4 text-amber-500" />
+                    <Trophy className="mr-2.5 size-4 text-chart-4" />
                     <span>Achievement</span>
                   </Link>
                 </DropdownMenuItem>
@@ -803,7 +822,7 @@ const TopBar = () => {
                 {/* Logout */}
                 <DropdownMenuItem
                   onClick={handleLogout}
-                  className="text-destructive focus:text-destructive-foreground focus:bg-destructive/20 cursor-pointer font-medium"
+                  className="cursor-pointer font-medium text-destructive focus:bg-destructive/12 focus:text-destructive"
                 >
                   <LogOut className="mr-2.5 size-4" />
                   <span>Logout</span>
@@ -814,10 +833,19 @@ const TopBar = () => {
             <>
               {/* Desktop: Inline Masuk & Daftar buttons */}
               <div className="hidden items-center gap-1.5 sm:flex">
-                <Button variant="ghost" size="sm" asChild className="text-xs font-semibold">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  asChild
+                  className="text-xs font-semibold text-foreground hover:bg-muted hover:text-foreground"
+                >
                   <Link href="/auth/login">Masuk</Link>
                 </Button>
-                <Button size="sm" asChild className="rounded-md px-4 text-xs font-semibold">
+                <Button
+                  size="sm"
+                  asChild
+                  className="bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+                >
                   <Link href="/auth/register">Daftar</Link>
                 </Button>
               </div>
@@ -830,13 +858,13 @@ const TopBar = () => {
                       variant="ghost"
                       size="icon"
                       aria-label="Menu akun: Masuk atau Daftar"
-                      className="size-10 rounded-xl border border-border bg-muted/50 text-foreground hover:bg-muted"
+                      className="size-10 rounded-xl text-foreground hover:bg-muted"
                     >
                       <User className="size-5" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-48 border-border p-1.5">
-                    <DropdownMenuLabel className="px-2 py-1 text-xs font-medium text-muted-foreground">
+                  <DropdownMenuContent align="end" className="w-48 p-1.5">
+                    <DropdownMenuLabel className="px-2 py-1 text-xs font-semibold text-muted-foreground">
                       Akun Arkanin
                     </DropdownMenuLabel>
                     <DropdownMenuSeparator />
@@ -848,7 +876,7 @@ const TopBar = () => {
                     </DropdownMenuItem>
                     <DropdownMenuItem asChild>
                       <Link href="/auth/register" className="cursor-pointer font-medium">
-                        <UserPlus className="mr-2.5 size-4 text-emerald-600 dark:text-emerald-400" />
+                        <UserPlus className="mr-2.5 size-4 text-chart-3" />
                         <span>Daftar</span>
                       </Link>
                     </DropdownMenuItem>
@@ -860,7 +888,7 @@ const TopBar = () => {
         </div>
       </div>
 
-      {/* Collapsible Mobile Quick-Info Panel + Hanging Notch directly beneath logo */}
+      {/* Collapsible Mobile Quick-Info Panel + Centered Rectangular Handle */}
       {isAuthenticated && (
         <div ref={mobilePanelRef} className="relative md:hidden">
           <AnimatePresence initial={false}>
@@ -871,9 +899,9 @@ const TopBar = () => {
                 animate={{ opacity: 1, height: 'auto' }}
                 exit={{ opacity: 0, height: 0 }}
                 transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                className="overflow-hidden border-t border-border/60 bg-background shadow-[0_8px_20px_-10px_rgba(0,0,0,0.16)]"
+                className="overflow-hidden border-t border-border bg-card"
               >
-                <div className="mx-auto max-w-7xl space-y-2 px-3 pb-3 pt-2.5 sm:px-6">
+                <div className="mx-auto max-w-7xl space-y-2 px-3 pb-4 pt-3 sm:px-6">
                   {/* 1. Saldo & Point -> /saldo-dan-points */}
                   <Link
                     href="/saldo-dan-points"
@@ -881,17 +909,17 @@ const TopBar = () => {
                     className={cn(
                       'flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold tabular-nums transition-colors',
                       pathname?.startsWith('/saldo-dan-points')
-                        ? 'border-amber-500/50 bg-amber-500/10 text-foreground'
-                        : 'border-border bg-card hover:bg-muted'
+                        ? 'border-chart-4/50 bg-chart-4/10 text-foreground'
+                        : 'border-border bg-muted/35 hover:bg-muted/65'
                     )}
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="inline-flex items-center gap-1 text-foreground">
-                        <Wallet className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <Wallet className="size-3.5 shrink-0 text-chart-3" />
                         Saldo {formattedWallet}
                       </span>
                       <span className="text-muted-foreground/50" aria-hidden="true">|</span>
-                      <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
+                      <span className="inline-flex items-center gap-1 text-chart-4">
                         <Coins className="size-3.5 shrink-0" />
                         Point {formattedPoints}
                       </span>
@@ -903,16 +931,16 @@ const TopBar = () => {
                   <Link
                     href="/missions"
                     onClick={() => setMobileStatsOpen(false)}
-                    className="block rounded-xl border border-border bg-card px-3 py-2.5 transition-colors hover:bg-muted"
+                    className="block rounded-xl border border-border bg-muted/35 px-3 py-2.5 transition-colors hover:bg-muted/65"
                   >
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+                        <span className="inline-flex items-center gap-1 rounded-md border border-chart-2/35 bg-chart-2/12 px-2 py-0.5 text-[11px] font-bold text-chart-2">
                           <Swords className="size-3" />
                           {rankTitle || '...'}
                         </span>
                         <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-foreground">
-                          <Zap className="size-3.5 text-amber-500" />
+                          <Zap className="size-3.5 text-chart-4" />
                           EXP {formattedExp}
                         </span>
                       </div>
@@ -924,7 +952,7 @@ const TopBar = () => {
                     </div>
                     <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-amber-500 transition-all duration-300"
+                        className="h-full rounded-full bg-primary transition-all duration-300"
                         style={{ width: `${rankProgressPct}%` }}
                       />
                     </div>
@@ -937,8 +965,8 @@ const TopBar = () => {
                     className={cn(
                       'flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 transition-colors',
                       activeMission?.can_claim
-                        ? 'border-emerald-500/40 bg-emerald-500/10'
-                        : 'border-border bg-card hover:bg-muted'
+                        ? 'border-chart-3/50 bg-chart-3/10 hover:bg-chart-3/15'
+                        : 'border-border bg-muted/35 hover:bg-muted/65'
                     )}
                   >
                     <div className="min-w-0 flex-1">
@@ -946,7 +974,7 @@ const TopBar = () => {
                         <Target className="size-3 text-primary" />
                         <span>Mission</span>
                         {activeMission?.can_claim && (
-                          <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[9px] font-bold text-white leading-none">
+                          <span className="rounded-md bg-chart-3 px-1.5 py-0.5 text-[9px] font-bold leading-none text-primary-foreground">
                             Siap Klaim
                           </span>
                         )}
@@ -967,11 +995,18 @@ const TopBar = () => {
             )}
           </AnimatePresence>
 
-          {/* Minimal flush pull-handle line — blended right into the bottom edge beneath the logo, pulls straight down with the panel */}
-          <div
-            ref={notchTrackRef}
-            className="pointer-events-none relative mx-auto h-0 w-full max-w-7xl px-3 sm:px-6"
-          >
+          {/* Broken solid bottom border line + centered rectangular box housing bouncing 'v' arrow */}
+          <div className="pointer-events-none relative flex h-0 w-full items-center">
+            {/* Left solid bottom border segment */}
+            <span
+              className={cn(
+                'h-[2px] flex-1 transition-colors duration-200',
+                scrolled ? 'bg-primary/30' : 'bg-primary/20'
+              )}
+              aria-hidden="true"
+            />
+
+            {/* Rectangular box container + 'v' arrow moving up and down together in center */}
             <button
               ref={mobileTriggerRef}
               type="button"
@@ -982,28 +1017,61 @@ const TopBar = () => {
                   ? 'Tutup ringkasan saldo, poin, misi, EXP dan rank'
                   : 'Buka ringkasan saldo, poin, misi, EXP dan rank'
               }
-              style={
-                notchCenterX !== null
-                  ? { left: `${notchCenterX}px`, transform: 'translateX(-50%)' }
-                  : undefined
-              }
-              className="group pointer-events-auto absolute left-3 top-[-12px] z-10 flex h-6 w-20 cursor-pointer items-center justify-center gap-1.5 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0 sm:left-6"
+              className="group pointer-events-auto relative z-10 mx-2 inline-flex h-8 w-14 shrink-0 cursor-pointer items-center justify-center bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:rounded-md"
             >
-              <span
-                className={cn(
-                  'h-[5px] rounded-full transition-all duration-200',
+              <motion.span
+                animate={mobileStatsOpen ? { y: 0 } : { y: [0, 3, 0] }}
+                transition={
                   mobileStatsOpen
-                    ? 'w-11 bg-primary'
-                    : 'w-9 bg-foreground/30 group-hover:w-11 group-hover:bg-foreground/60 group-active:bg-primary'
+                    ? { duration: 0.22, ease: 'easeOut' }
+                    : {
+                        y: {
+                          duration: 1.8,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        },
+                      }
+                }
+                className={cn(
+                  'relative inline-flex h-6 w-12 items-center justify-center rounded-md border bg-card text-foreground transition-colors duration-200 group-hover:border-primary group-hover:bg-primary group-hover:text-primary-foreground',
+                  scrolled ? 'border-primary/35' : 'border-primary/25'
                 )}
-              />
-              {!mobileStatsOpen && activeMission?.can_claim && (
-                <span className="relative flex size-1.5 shrink-0" aria-label="Ada misi siap diklaim">
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                  <span className="relative inline-flex size-1.5 rounded-full bg-emerald-500" />
-                </span>
-              )}
+              >
+                <motion.svg
+                  animate={{ rotate: mobileStatsOpen ? 180 : 0 }}
+                  transition={{ duration: 0.22, ease: 'easeOut' }}
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.25"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M6 9l6 6 6-6" />
+                </motion.svg>
+                {!mobileStatsOpen && activeMission?.can_claim && (
+                  <span
+                    className="absolute -right-1 -top-1 flex size-2 shrink-0"
+                    aria-label="Ada misi siap diklaim"
+                  >
+                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-chart-3 opacity-75" />
+                    <span className="relative inline-flex size-2 rounded-full border border-card bg-chart-3" />
+                  </span>
+                )}
+              </motion.span>
             </button>
+
+            {/* Right solid bottom border segment */}
+            <span
+              className={cn(
+                'h-[2px] flex-1 transition-colors duration-200',
+                scrolled ? 'bg-primary/30' : 'bg-primary/20'
+              )}
+              aria-hidden="true"
+            />
           </div>
         </div>
       )}

@@ -63,42 +63,50 @@ function formatDateId(dateStr?: string | null): string {
 function getStatusMeta(status: BookingRequestStatus): {
   label: string;
   className: string;
+  stripe: string;
 } {
   switch (status) {
     case 'PENDING_ADMIN_REVIEW':
       return {
         label: 'Menunggu Admin',
-        className: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+        className: 'border-chart-4/40 bg-chart-4/10 text-chart-4',
+        stripe: 'border-l-chart-4',
       };
     case 'PENDING_MENTOR_CONFIRMATION':
       return {
         label: 'Menunggu Mentor',
-        className: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+        className: 'border-chart-2/40 bg-chart-2/10 text-chart-2',
+        stripe: 'border-l-chart-2',
       };
     case 'BOOKED':
       return {
         label: 'Terbooking',
-        className: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+        className: 'border-chart-3/40 bg-chart-3/10 text-chart-3',
+        stripe: 'border-l-chart-3',
       };
     case 'COMPLETED':
       return {
         label: 'Selesai',
-        className: 'border-zinc-400/40 bg-zinc-500/10 text-zinc-700 dark:text-zinc-300',
+        className: 'border-border bg-muted text-muted-foreground',
+        stripe: 'border-l-muted-foreground/40',
       };
     case 'REJECTED_BY_ADMIN':
       return {
         label: 'Ditolak Admin',
-        className: 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+        className: 'border-destructive/40 bg-destructive/10 text-destructive',
+        stripe: 'border-l-destructive',
       };
     case 'REJECTED_BY_MENTOR':
       return {
         label: 'Ditolak Mentor',
-        className: 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+        className: 'border-destructive/40 bg-destructive/10 text-destructive',
+        stripe: 'border-l-destructive',
       };
     default:
       return {
         label: 'Dibatalkan',
-        className: 'border-zinc-400/40 bg-zinc-500/10 text-zinc-600 dark:text-zinc-400',
+        className: 'border-border bg-muted text-muted-foreground',
+        stripe: 'border-l-border',
       };
   }
 }
@@ -229,31 +237,44 @@ export function ScheduleQuotaAndRequestPanel({
 
   return (
     <div className="space-y-6">
-      {/* Wallet Escrow Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/70 pb-4">
+      {/* Header & Wallet Escrow Summary Boxes */}
+      <div className="flex flex-col gap-4 border-b border-primary/20 pb-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Kuota Pertemuan &amp; Ajukan Jadwal</h2>
-          <p className="text-sm text-muted-foreground">
-            Ajukan hari, waktu, dan biaya pertemuan. Admin wajib menyetujui sebelum diteruskan ke Mentor.
+          <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-foreground sm:text-xl">
+            <span className="size-2.5 shrink-0 rounded-sm bg-primary" aria-hidden="true" />
+            Kuota Pertemuan &amp; Ajukan Jadwal
+          </h2>
+          <p className="mt-1 pl-4.5 text-sm text-muted-foreground">
+            Ajukan hari, waktu, dan biaya pertemuan. Admin memverifikasi sebelum diteruskan ke Mentor.
           </p>
         </div>
-        <div className="flex items-center gap-5 text-sm">
-          <div>
-            <span className="block text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-              Saldo Tersedia
+        <div className="flex flex-wrap items-stretch gap-2.5">
+          <div className="flex min-w-[148px] items-center gap-2.5 rounded-xl border border-chart-3/30 bg-chart-3/10 px-3.5 py-2.5">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-chart-3/20 text-chart-3">
+              <Wallet className="size-4" />
             </span>
-            <span className="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-              {formatRupiah(walletBalance)}
-            </span>
+            <div>
+              <span className="block text-[11px] font-medium text-chart-3">
+                Saldo tersedia
+              </span>
+              <span className="text-sm font-bold tabular-nums text-foreground">
+                {formatRupiah(walletBalance)}
+              </span>
+            </div>
           </div>
           {walletPending > 0 && (
-            <div>
-              <span className="block text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                Escrow Ditahan
+            <div className="flex min-w-[148px] items-center gap-2.5 rounded-xl border border-chart-4/30 bg-chart-4/10 px-3.5 py-2.5">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-chart-4/20 text-chart-4">
+                <ShieldCheck className="size-4" />
               </span>
-              <span className="font-semibold tabular-nums text-amber-600 dark:text-amber-400">
-                {formatRupiah(walletPending)}
-              </span>
+              <div>
+                <span className="block text-[11px] font-medium text-chart-4">
+                  Escrow ditahan
+                </span>
+                <span className="text-sm font-bold tabular-nums text-foreground">
+                  {formatRupiah(walletPending)}
+                </span>
+              </div>
             </div>
           )}
         </div>
@@ -262,11 +283,16 @@ export function ScheduleQuotaAndRequestPanel({
       <div className="grid gap-6 lg:grid-cols-5">
         {/* Left: Installment-Gated Quota List */}
         <div className="space-y-3 lg:col-span-2">
-          <h3 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-            Kuota Program Saya
-          </h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold text-foreground">
+              Kuota program saya
+            </h3>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {quotas.length} program
+            </span>
+          </div>
           {quotas.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+            <div className="rounded-2xl border border-dashed border-border bg-card/60 p-6 text-center text-sm text-muted-foreground">
               Belum ada enrollment program aktif.
             </div>
           ) : (
@@ -287,31 +313,56 @@ export function ScheduleQuotaAndRequestPanel({
                         program_access_id: String(q.program_access_id),
                       }))
                     }
-                    className={`w-full rounded-xl border p-4 text-left transition-colors ${
+                    className={`w-full rounded-2xl border p-4 text-left transition-all ${
                       isSelected
-                        ? 'border-primary bg-primary/[0.04]'
-                        : 'border-border bg-card hover:bg-muted/30'
+                        ? 'border-primary bg-primary/[0.06] ring-1 ring-primary/20'
+                        : 'border-border bg-card hover:border-primary/35 hover:bg-muted/20'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <p className="font-semibold text-sm text-foreground">{q.program_name}</p>
-                      <Badge variant="outline" className="text-[10px] shrink-0">
-                        {q.remaining_unlocked} sisa terbuka
+                      <p className="text-sm font-semibold leading-snug text-foreground">
+                        {q.program_name}
+                      </p>
+                      <Badge
+                        variant="outline"
+                        className={`shrink-0 text-[10px] tabular-nums ${
+                          q.remaining_unlocked > 0
+                            ? 'border-chart-3/35 bg-chart-3/12 text-chart-3'
+                            : 'border-border bg-muted text-muted-foreground'
+                        }`}
+                      >
+                        {q.remaining_unlocked} sisa
                       </Badge>
                     </div>
                     {q.has_schedule_component ? (
                       <>
-                        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                        <div className="mt-3 flex items-center justify-between text-[11px]">
+                          <span className="text-muted-foreground">Kuota terbuka</span>
+                          <span className="font-semibold tabular-nums text-primary">{pct}%</span>
+                        </div>
+                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                           <div
-                            className="h-full rounded-full bg-primary transition-all"
+                            className="h-full rounded-full bg-primary transition-all duration-300"
                             style={{ width: `${pct}%` }}
                           />
                         </div>
-                        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground tabular-nums">
-                          <span>Total: {q.total_sessions}</span>
-                          <span>Terbuka: {q.unlocked_sessions}</span>
-                          <span>Terpakai: {q.used_sessions}</span>
-                          <span>Diajukan: {q.reserved_sessions}</span>
+                        <div className="mt-3 grid grid-cols-4 gap-1.5 text-center tabular-nums">
+                          <div className="rounded-lg bg-muted/50 px-1.5 py-1.5">
+                            <span className="block text-[10px] text-muted-foreground">Total</span>
+                            <span className="text-xs font-semibold text-foreground">{q.total_sessions}</span>
+                          </div>
+                          <div className="rounded-lg bg-primary/10 px-1.5 py-1.5">
+                            <span className="block text-[10px] text-primary">Terbuka</span>
+                            <span className="text-xs font-semibold text-foreground">{q.unlocked_sessions}</span>
+                          </div>
+                          <div className="rounded-lg bg-chart-3/10 px-1.5 py-1.5">
+                            <span className="block text-[10px] text-chart-3">Pakai</span>
+                            <span className="text-xs font-semibold text-foreground">{q.used_sessions}</span>
+                          </div>
+                          <div className="rounded-lg bg-chart-4/10 px-1.5 py-1.5">
+                            <span className="block text-[10px] text-chart-4">Ajukan</span>
+                            <span className="text-xs font-semibold text-foreground">{q.reserved_sessions}</span>
+                          </div>
                         </div>
                       </>
                     ) : (
@@ -329,9 +380,9 @@ export function ScheduleQuotaAndRequestPanel({
                           >
                             <span className="flex items-center gap-1.5 truncate text-muted-foreground">
                               {t.is_unlocked ? (
-                                <CheckCircle2 className="size-3 shrink-0 text-emerald-500" />
+                                <CheckCircle2 className="size-3 shrink-0 text-chart-3" />
                               ) : (
-                                <Lock className="size-3 shrink-0 text-amber-500" />
+                                <Lock className="size-3 shrink-0 text-chart-4" />
                               )}
                               {t.title}
                             </span>
@@ -352,32 +403,46 @@ export function ScheduleQuotaAndRequestPanel({
         {/* Right: Custom Booking Proposal Form */}
         <form
           onSubmit={handleSubmit}
-          className="space-y-4 rounded-2xl border border-border bg-card p-5 lg:col-span-3"
+          className="space-y-4 overflow-hidden rounded-2xl border border-primary/20 bg-card lg:col-span-3"
         >
-          <div className="flex items-center gap-2 border-b border-border/70 pb-3">
-            <CalendarPlus className="size-4 text-primary" />
-            <h3 className="font-semibold text-sm">Formulir Pengajuan Jadwal (Skenario A)</h3>
+          <div className="flex items-center gap-2.5 border-b border-border/70 bg-primary/[0.05] px-5 py-3.5">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+              <CalendarPlus className="size-4" />
+            </span>
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">
+                Formulir Pengajuan Jadwal (Skenario A)
+              </h3>
+              <p className="text-[11px] text-muted-foreground">
+                Usulkan jadwal fleksibel sesuai kebutuhan belajar Anda
+              </p>
+            </div>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 px-5 sm:grid-cols-2">
             <div className="space-y-1.5 sm:col-span-2">
-              <Label htmlFor="req-topic">Topik / Materi Pertemuan</Label>
+              <Label htmlFor="req-topic" className="text-xs font-medium">
+                Topik / Materi Pertemuan
+              </Label>
               <Input
                 id="req-topic"
                 value={form.topic}
                 onChange={(e) => setForm((p) => ({ ...p, topic: e.target.value }))}
                 placeholder="Misal: Pembahasan Soal Peluang & Kombinatorika"
+                className="h-10 rounded-lg"
                 required
               />
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="req-mentor">Preferensi Mentor (Opsional)</Label>
+              <Label htmlFor="req-mentor" className="text-xs font-medium">
+                Preferensi Mentor (Opsional)
+              </Label>
               <select
                 id="req-mentor"
                 value={form.mentor_id}
                 onChange={(e) => setForm((p) => ({ ...p, mentor_id: e.target.value }))}
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <option value="">Biarkan Admin Pilihkan</option>
                 {mentors.map((m) => (
@@ -389,12 +454,14 @@ export function ScheduleQuotaAndRequestPanel({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="req-mode">Mode Pertemuan</Label>
+              <Label htmlFor="req-mode" className="text-xs font-medium">
+                Mode Pertemuan
+              </Label>
               <select
                 id="req-mode"
                 value={form.mode}
                 onChange={(e) => setForm((p) => ({ ...p, mode: e.target.value }))}
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <option value="ONLINE">Online (Zoom/Meet)</option>
                 <option value="OFFLINE">Offline (Cabang)</option>
@@ -403,41 +470,52 @@ export function ScheduleQuotaAndRequestPanel({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="req-date">Tanggal Usulan</Label>
+              <Label htmlFor="req-date" className="text-xs font-medium">
+                Tanggal Usulan
+              </Label>
               <Input
                 id="req-date"
                 type="date"
                 value={form.requested_date}
                 onChange={(e) => setForm((p) => ({ ...p, requested_date: e.target.value }))}
+                className="h-10 rounded-lg"
                 required
               />
             </div>
 
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1.5">
-                <Label htmlFor="req-start">Jam Mulai</Label>
+                <Label htmlFor="req-start" className="text-xs font-medium">
+                  Jam Mulai
+                </Label>
                 <Input
                   id="req-start"
                   type="time"
                   value={form.start_time}
                   onChange={(e) => setForm((p) => ({ ...p, start_time: e.target.value }))}
+                  className="h-10 rounded-lg"
                   required
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="req-end">Jam Selesai</Label>
+                <Label htmlFor="req-end" className="text-xs font-medium">
+                  Jam Selesai
+                </Label>
                 <Input
                   id="req-end"
                   type="time"
                   value={form.end_time}
                   onChange={(e) => setForm((p) => ({ ...p, end_time: e.target.value }))}
+                  className="h-10 rounded-lg"
                   required
                 />
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="req-fee">Nilai Fee yang Diajukan (Rp)</Label>
+              <Label htmlFor="req-fee" className="text-xs font-medium">
+                Nilai Fee Diajukan (Rp)
+              </Label>
               <Input
                 id="req-fee"
                 type="number"
@@ -445,6 +523,7 @@ export function ScheduleQuotaAndRequestPanel({
                 step={5000}
                 value={form.student_offered_fee}
                 onChange={(e) => setForm((p) => ({ ...p, student_offered_fee: e.target.value }))}
+                className="h-10 rounded-lg tabular-nums"
                 required
               />
               <p className="text-[11px] text-muted-foreground">
@@ -453,32 +532,41 @@ export function ScheduleQuotaAndRequestPanel({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="req-loc">Lokasi / Platform (Opsional)</Label>
+              <Label htmlFor="req-loc" className="text-xs font-medium">
+                Lokasi / Platform (Opsional)
+              </Label>
               <Input
                 id="req-loc"
                 value={form.location}
                 onChange={(e) => setForm((p) => ({ ...p, location: e.target.value }))}
                 placeholder="Misal: Ruang A-101 / Zoom"
+                className="h-10 rounded-lg"
               />
             </div>
 
             <div className="space-y-1.5 sm:col-span-2">
-              <Label htmlFor="req-note">Catatan untuk Admin &amp; Mentor</Label>
+              <Label htmlFor="req-note" className="text-xs font-medium">
+                Catatan untuk Admin &amp; Mentor
+              </Label>
               <Textarea
                 id="req-note"
                 rows={2}
                 value={form.student_note}
                 onChange={(e) => setForm((p) => ({ ...p, student_note: e.target.value }))}
                 placeholder="Fokus materi atau kebutuhan khusus..."
+                className="rounded-lg"
               />
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-            <span className="flex items-center gap-2">
-              <ShieldCheck className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-              Alur: <strong>Hold Escrow</strong> → <strong>Approval Admin</strong> →{' '}
-              <strong>Konfirmasi Mentor</strong> → Terbooking.
+          <div className="mx-5 mb-5 flex flex-col gap-3 rounded-xl border border-chart-4/35 bg-chart-4/10 p-3.5 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+            <span className="flex items-start gap-2 sm:items-center">
+              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-chart-4 sm:mt-0" />
+              <span>
+                Alur: <strong className="text-foreground">Hold Escrow</strong> →{' '}
+                <strong className="text-foreground">Approval Admin</strong> →{' '}
+                <strong className="text-foreground">Konfirmasi Mentor</strong> → Terbooking.
+              </span>
             </span>
             <Button
               type="submit"
@@ -486,7 +574,7 @@ export function ScheduleQuotaAndRequestPanel({
                 submitting ||
                 Boolean(selectedQuota?.has_schedule_component && selectedQuota.remaining_unlocked <= 0)
               }
-              className="shrink-0"
+              className="w-full shrink-0 rounded-lg sm:w-auto"
             >
               {submitting && <Loader2 className="mr-2 size-4 animate-spin" />}
               Kirim Pengajuan
@@ -590,24 +678,33 @@ export function BrowseMentorSlotsPanel({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 border-b border-border/70 pb-4 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-3 border-b border-chart-3/25 pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Cari Slot Tersedia Mentor</h2>
-          <p className="text-sm text-muted-foreground">
-            Pilih slot dari mentor sesuai mapel &amp; rentang fee, lalu ajukan biaya sesuai saldo wallet Anda.
+          <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-foreground sm:text-xl">
+            <span className="size-2.5 shrink-0 rounded-sm bg-chart-3" aria-hidden="true" />
+            Cari Slot Tersedia Mentor
+          </h2>
+          <p className="mt-1 pl-4.5 text-sm text-muted-foreground">
+            Pilih slot mentor sesuai topik &amp; rentang fee, lalu ajukan biaya dari saldo Anda.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <div className="relative flex-1 sm:flex-none">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-chart-3" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari mapel, mentor, lokasi..."
-              className="h-9 w-56 pl-9 text-sm sm:w-64"
+              className="h-9 w-full rounded-lg border-chart-3/30 pl-9 text-sm sm:w-64"
             />
           </div>
-          <Button type="button" variant="outline" size="icon" className="size-9" onClick={() => void loadData()}>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className="size-9 shrink-0 rounded-lg border-chart-3/30 text-chart-3 hover:bg-chart-3 hover:text-primary-foreground"
+            onClick={() => void loadData()}
+          >
             <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
           </Button>
         </div>
@@ -615,59 +712,83 @@ export function BrowseMentorSlotsPanel({
 
       {loading ? (
         <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin text-primary" />
+          <Loader2 className="size-4 animate-spin text-chart-3" />
           Memuat slot tersedia mentor…
         </div>
       ) : slots.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
+        <div className="rounded-2xl border border-dashed border-border bg-card/60 p-10 text-center text-sm text-muted-foreground">
           Belum ada slot tersedia yang cocok dengan pencarian Anda.
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {slots.map((slot) => {
             const unitLabel = slot.fee_unit === 'PER_HOUR' ? '/jam' : '/sesi';
+            const modeAccent =
+              slot.teaching_mode === 'OFFLINE'
+                ? {
+                    bar: 'bg-chart-4',
+                    badge: 'border-chart-4/35 bg-chart-4/12 text-chart-4',
+                  }
+                : slot.teaching_mode === 'HYBRID'
+                  ? {
+                      bar: 'bg-chart-3',
+                      badge: 'border-chart-3/35 bg-chart-3/12 text-chart-3',
+                    }
+                  : {
+                      bar: 'bg-chart-2',
+                      badge: 'border-chart-2/35 bg-chart-2/12 text-chart-2',
+                    };
             return (
               <div
                 key={slot.id}
-                className="flex flex-col justify-between rounded-2xl border border-border bg-card p-4 transition-colors hover:border-primary/40"
+                className="flex flex-col justify-between overflow-hidden rounded-2xl border border-border bg-card transition-colors hover:border-chart-3/45"
               >
-                <div className="space-y-3">
+                <div className={`h-1 w-full ${modeAccent.bar}`} aria-hidden="true" />
+                <div className="space-y-3 p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="truncate font-semibold text-sm text-foreground">
+                      <p className="truncate text-sm font-semibold text-foreground">
                         {slot.learning_topic || 'Konsultasi Umum'}
                       </p>
                       <p className="truncate text-xs text-muted-foreground">
                         {slot.mentor?.name} · {slot.mentor?.specialization}
                       </p>
                     </div>
-                    <Badge variant="outline" className="shrink-0 text-[10px]">
+                    <Badge variant="outline" className={`shrink-0 text-[10px] font-medium ${modeAccent.badge}`}>
                       {slot.teaching_mode || 'ONLINE'}
                     </Badge>
                   </div>
 
-                  <div className="space-y-1 text-xs text-muted-foreground">
-                    <p className="flex items-center gap-1.5">
-                      <Calendar className="size-3.5 text-primary" />
-                      {formatDateId(slot.date)}
+                  <div className="space-y-1.5 text-xs text-muted-foreground">
+                    <p className="flex items-center gap-2">
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-chart-2/12 text-chart-2">
+                        <Calendar className="size-3.5" />
+                      </span>
+                      <span>{formatDateId(slot.date)}</span>
                     </p>
-                    <p className="flex items-center gap-1.5">
-                      <Clock className="size-3.5" />
-                      {slot.start_time} – {slot.end_time}
+                    <p className="flex items-center gap-2">
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/12 text-primary">
+                        <Clock className="size-3.5" />
+                      </span>
+                      <span className="tabular-nums">
+                        {slot.start_time} – {slot.end_time}
+                      </span>
                     </p>
-                    <p className="flex items-center gap-1.5 truncate">
-                      <MapPin className="size-3.5 shrink-0" />
-                      {slot.location || 'Ruang Online'}
+                    <p className="flex items-center gap-2 truncate">
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-chart-4/12 text-chart-4">
+                        <MapPin className="size-3.5" />
+                      </span>
+                      <span className="truncate">{slot.location || 'Ruang Online'}</span>
                     </p>
                   </div>
                 </div>
 
-                <div className="mt-4 flex items-end justify-between gap-2 border-t border-border/60 pt-3">
+                <div className="flex items-end justify-between gap-2 border-t border-border/60 bg-muted/25 px-4 py-3">
                   <div>
-                    <span className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                      Rentang Fee Mentor
+                    <span className="block text-[11px] font-medium text-muted-foreground">
+                      Rentang fee
                     </span>
-                    <span className="text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                    <span className="text-sm font-bold tabular-nums text-chart-3">
                       {slot.fee_min ? formatRupiah(slot.fee_min) : 'Negosiasi'}
                       {slot.fee_max && slot.fee_max !== slot.fee_min
                         ? ` – ${formatRupiah(slot.fee_max)}`
@@ -679,7 +800,11 @@ export function BrowseMentorSlotsPanel({
                       )}
                     </span>
                   </div>
-                  <Button size="sm" onClick={() => openOfferDialog(slot)} className="h-8 text-xs">
+                  <Button
+                    size="sm"
+                    onClick={() => openOfferDialog(slot)}
+                    className="h-8 rounded-lg bg-chart-3 px-3 text-xs text-primary-foreground hover:bg-chart-3/90"
+                  >
                     Ajukan Biaya
                   </Button>
                 </div>
@@ -705,7 +830,7 @@ export function BrowseMentorSlotsPanel({
               <span className="flex items-center gap-1.5 text-muted-foreground">
                 <Wallet className="size-3.5" /> Saldo Tersedia
               </span>
-              <span className="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+              <span className="font-bold tabular-nums text-chart-3">
                 {formatRupiah(walletBalance)}
               </span>
             </div>
@@ -824,29 +949,38 @@ export function StudentBookingRequestsPanel({
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-4">
+      <div className="flex items-center justify-between gap-2 border-b border-chart-4/25 pb-4">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Pengajuan Jadwal &amp; Status Escrow</h2>
-          <p className="text-sm text-muted-foreground">
-            Pantau tahapan verifikasi Admin, konfirmasi Mentor, dan status penahanan saldo escrow Anda.
+          <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-foreground sm:text-xl">
+            <span className="size-2.5 shrink-0 rounded-sm bg-chart-4" aria-hidden="true" />
+            Pengajuan Jadwal &amp; Status Escrow
+          </h2>
+          <p className="mt-1 pl-4.5 text-sm text-muted-foreground">
+            Pantau verifikasi Admin, konfirmasi Mentor, dan status penahanan saldo escrow Anda.
           </p>
         </div>
-        <Button type="button" variant="outline" size="icon" className="size-9" onClick={() => void loadItems()}>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="size-9 shrink-0 rounded-lg border-chart-4/30 text-chart-4 hover:bg-chart-4 hover:text-primary-foreground"
+          onClick={() => void loadItems()}
+        >
           <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
         </Button>
       </div>
 
       {loading ? (
         <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin text-primary" />
+          <Loader2 className="size-4 animate-spin text-chart-4" />
           Memuat riwayat pengajuan…
         </div>
       ) : items.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
+        <div className="rounded-2xl border border-dashed border-border bg-card/60 p-10 text-center text-sm text-muted-foreground">
           Belum ada pengajuan jadwal yang dibuat.
         </div>
       ) : (
-        <div className="divide-y divide-border/70 overflow-hidden rounded-2xl border border-border bg-card">
+        <div className="space-y-2.5">
           {items.map((item) => {
             const st = getStatusMeta(item.status);
             const canCancel = ['PENDING_ADMIN_REVIEW', 'PENDING_MENTOR_CONFIRMATION'].includes(
@@ -855,12 +989,12 @@ export function StudentBookingRequestsPanel({
             return (
               <div
                 key={item.id}
-                className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+                className={`flex flex-col gap-3 rounded-2xl border border-l-4 border-border bg-card p-4 transition-colors sm:flex-row sm:items-center sm:justify-between ${st.stripe}`}
               >
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-sm text-foreground">{item.topic}</span>
-                    <Badge variant="outline" className={`text-[10px] ${st.className}`}>
+                    <span className="text-sm font-semibold text-foreground">{item.topic}</span>
+                    <Badge variant="outline" className={`text-[10px] font-medium ${st.className}`}>
                       {st.label}
                     </Badge>
                     <Badge variant="secondary" className="text-[10px] font-normal">
@@ -869,29 +1003,29 @@ export function StudentBookingRequestsPanel({
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                     <span>{item.program?.name}</span>
-                    <span>
+                    <span className="tabular-nums">
                       {formatDateId(item.requested_date)} · {item.start_time}–{item.end_time}
                     </span>
                     <span>{item.mentor ? item.mentor.name : 'Menunggu penetapan mentor'}</span>
                   </div>
                   {item.admin_note && (
-                    <p className="text-xs text-sky-700 dark:text-sky-300">
+                    <p className="rounded-lg bg-chart-2/10 px-2.5 py-1.5 text-xs text-chart-2">
                       Catatan Admin: {item.admin_note}
                     </p>
                   )}
                   {item.mentor_note && (
-                    <p className="text-xs text-muted-foreground">
+                    <p className="rounded-lg bg-muted/60 px-2.5 py-1.5 text-xs text-muted-foreground">
                       Catatan Mentor: {item.mentor_note}
                     </p>
                   )}
                 </div>
 
-                <div className="flex items-center justify-between gap-3 sm:flex-col sm:items-end shrink-0">
+                <div className="flex items-center justify-between gap-3 border-t border-border/60 pt-3 sm:shrink-0 sm:flex-col sm:items-end sm:border-t-0 sm:pt-0">
                   <div className="text-left sm:text-right">
-                    <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
-                      {item.wallet_hold?.status === 'held' ? 'Escrow Ditahan' : 'Nilai Biaya'}
+                    <span className="block text-[11px] text-muted-foreground">
+                      {item.wallet_hold?.status === 'held' ? 'Escrow ditahan' : 'Nilai biaya'}
                     </span>
-                    <span className="font-bold text-sm tabular-nums">
+                    <span className="text-sm font-bold tabular-nums text-foreground">
                       {formatRupiah(item.admin_approved_student_fee ?? item.student_offered_fee)}
                     </span>
                   </div>
@@ -902,7 +1036,7 @@ export function StudentBookingRequestsPanel({
                       size="sm"
                       disabled={cancellingId === item.id}
                       onClick={() => void handleCancel(item.id)}
-                      className="h-8 text-xs text-rose-600 hover:text-rose-700"
+                      className="h-8 rounded-lg border-destructive/35 text-xs text-destructive hover:bg-destructive hover:text-destructive-foreground"
                     >
                       {cancellingId === item.id ? (
                         <Loader2 className="mr-1.5 size-3.5 animate-spin" />
@@ -979,25 +1113,34 @@ export function MentorBookingInboxPanel({
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-4">
+      <div className="flex items-center justify-between gap-2 border-b border-chart-4/25 pb-4">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Pengajuan Booking Masuk</h2>
-          <p className="text-sm text-muted-foreground">
-            Pengajuan yang sudah diverifikasi &amp; disetujui Admin lengkap dengan nilai honor mengajar Anda.
+          <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-foreground sm:text-xl">
+            <span className="size-2.5 shrink-0 rounded-sm bg-chart-4" aria-hidden="true" />
+            Pengajuan Booking Masuk
+          </h2>
+          <p className="mt-1 pl-4.5 text-sm text-muted-foreground">
+            Pengajuan yang sudah diverifikasi Admin lengkap dengan nilai honor mengajar Anda.
           </p>
         </div>
-        <Button type="button" variant="outline" size="icon" className="size-9" onClick={() => void loadInbox()}>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="size-9 shrink-0 rounded-lg border-chart-4/30 text-chart-4 hover:bg-chart-4 hover:text-primary-foreground"
+          onClick={() => void loadInbox()}
+        >
           <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
         </Button>
       </div>
 
       {loading ? (
         <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin text-primary" />
+          <Loader2 className="size-4 animate-spin text-chart-4" />
           Memuat antrean konfirmasi…
         </div>
       ) : items.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
+        <div className="rounded-2xl border border-dashed border-border bg-card/60 p-10 text-center text-sm text-muted-foreground">
           Belum ada pengajuan booking yang diteruskan Admin ke Anda.
         </div>
       ) : (
@@ -1008,13 +1151,13 @@ export function MentorBookingInboxPanel({
             return (
               <div
                 key={item.id}
-                className="rounded-2xl border border-border bg-card p-4 space-y-3"
+                className={`space-y-3 rounded-2xl border border-l-4 border-border bg-card p-4 ${st.stripe}`}
               >
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-sm">{item.topic}</span>
-                      <Badge variant="outline" className={`text-[10px] ${st.className}`}>
+                      <span className="text-sm font-semibold text-foreground">{item.topic}</span>
+                      <Badge variant="outline" className={`text-[10px] font-medium ${st.className}`}>
                         {st.label}
                       </Badge>
                     </div>
@@ -1022,21 +1165,21 @@ export function MentorBookingInboxPanel({
                       Siswa: <strong className="text-foreground">{item.student?.name}</strong> ·{' '}
                       {item.program?.name}
                     </p>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs tabular-nums text-muted-foreground">
                       {formatDateId(item.requested_date)} · {item.start_time}–{item.end_time} ·{' '}
                       {item.mode} ({item.location})
                     </p>
                     {item.admin_note && (
-                      <p className="text-xs text-sky-700 dark:text-sky-300">
+                      <p className="rounded-lg bg-chart-2/10 px-2.5 py-1.5 text-xs text-chart-2">
                         Catatan Admin: {item.admin_note}
                       </p>
                     )}
                   </div>
-                  <div className="text-left sm:text-right shrink-0">
-                    <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
+                  <div className="shrink-0 rounded-xl border border-chart-3/25 bg-chart-3/10 px-3 py-2 text-left sm:text-right">
+                    <span className="block text-[11px] font-medium text-chart-3">
                       Honor Anda
                     </span>
-                    <span className="text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                    <span className="text-base font-bold tabular-nums text-foreground">
                       {formatRupiah(item.mentor_fee ?? item.student_offered_fee)}
                     </span>
                   </div>
@@ -1048,16 +1191,16 @@ export function MentorBookingInboxPanel({
                       value={noteById[item.id] || ''}
                       onChange={(e) => setNoteById((p) => ({ ...p, [item.id]: e.target.value }))}
                       placeholder="Catatan singkat / link meeting (opsional)..."
-                      className="h-9 text-xs"
+                      className="h-9 rounded-lg text-xs"
                     />
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex shrink-0 items-center gap-2">
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
                         disabled={respondingId === item.id}
                         onClick={() => void handleRespond(item.id, 'reject')}
-                        className="h-9 text-xs text-rose-600 hover:text-rose-700"
+                        className="h-9 flex-1 rounded-lg border-destructive/35 text-xs text-destructive hover:bg-destructive hover:text-destructive-foreground sm:flex-none"
                       >
                         Tolak
                       </Button>
@@ -1066,7 +1209,7 @@ export function MentorBookingInboxPanel({
                         size="sm"
                         disabled={respondingId === item.id}
                         onClick={() => void handleRespond(item.id, 'approve')}
-                        className="h-9 gap-1.5 text-xs"
+                        className="h-9 flex-1 gap-1.5 rounded-lg bg-chart-3 text-xs text-primary-foreground hover:bg-chart-3/90 sm:flex-none"
                       >
                         {respondingId === item.id ? (
                           <Loader2 className="size-3.5 animate-spin" />

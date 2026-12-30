@@ -6,10 +6,7 @@ import {
   CalendarPlus,
   Compass,
   Inbox,
-  ListTree,
-  X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'framer-motion';
 import {
   BrowseMentorSlotsPanel,
   MentorBookingInboxPanel,
@@ -46,7 +43,6 @@ export function ScheduleWorkspaceShell({
   calendarNode,
   onRefreshCalendar,
 }: ScheduleWorkspaceShellProps) {
-  const [dockOpen, setDockOpen] = useState(false);
   const [activeSectionId, setActiveSectionId] = useState('schedule-calendar');
   const [availableDialogOpen, setAvailableDialogOpen] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
@@ -134,29 +130,10 @@ export function ScheduleWorkspaceShell({
     };
   }, [role]);
 
-  // Close floating dock on outside click or Escape key
-  useEffect(() => {
-    if (!dockOpen) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (dockRef.current && !dockRef.current.contains(event.target as Node)) {
-        setDockOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setDockOpen(false);
-    };
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [dockOpen]);
-
-  // Scroll-spy to highlight current section in the floating navigation panel
+  // Scroll-spy to highlight current section in the floating rail
   useEffect(() => {
     const handleScroll = () => {
-      const probeY = 180;
+      const probeY = 200;
       let current = sections[0]?.id ?? 'schedule-calendar';
       for (const sec of sections) {
         const el = document.getElementById(sec.id);
@@ -175,7 +152,6 @@ export function ScheduleWorkspaceShell({
 
   const jumpToSection = useCallback((id: string) => {
     setActiveSectionId(id);
-    setDockOpen(false);
     const el = document.getElementById(id);
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -193,15 +169,10 @@ export function ScheduleWorkspaceShell({
     }
   }, []);
 
-  const activeIndex = Math.max(
-    0,
-    sections.findIndex((s) => s.id === activeSectionId)
-  );
-
   return (
-    <div className="space-y-12 pb-24">
+    <div className="space-y-10 pb-24">
       {/* Section 1: Calendar (Student or Mentor) */}
-      <section id="schedule-calendar" className="scroll-mt-24">
+      <section id="schedule-calendar" className="scroll-mt-40">
         {calendarNode}
       </section>
 
@@ -210,7 +181,7 @@ export function ScheduleWorkspaceShell({
           {/* Section 2: Quota & Scenario A */}
           <section
             id="schedule-request"
-            className="scroll-mt-24 border-t border-border/70 pt-10"
+            className="scroll-mt-40 border-t border-border/70 pt-8"
           >
             <ScheduleQuotaAndRequestPanel
               refreshTrigger={syncVersion}
@@ -221,7 +192,7 @@ export function ScheduleWorkspaceShell({
           {/* Section 3: Browse Mentor Slots (Scenario B) */}
           <section
             id="schedule-slots"
-            className="scroll-mt-24 border-t border-border/70 pt-10"
+            className="scroll-mt-40 border-t border-border/70 pt-8"
           >
             <BrowseMentorSlotsPanel onRequestCreated={handleStudentRequestCreated} />
           </section>
@@ -229,7 +200,7 @@ export function ScheduleWorkspaceShell({
           {/* Section 4: Request History & Escrow */}
           <section
             id="schedule-history"
-            className="scroll-mt-24 border-t border-border/70 pt-10"
+            className="scroll-mt-40 border-t border-border/70 pt-8"
           >
             <StudentBookingRequestsPanel
               refreshTrigger={syncVersion}
@@ -242,7 +213,7 @@ export function ScheduleWorkspaceShell({
           {/* Section 2 (Mentor): Admin-approved Booking Inbox */}
           <section
             id="schedule-mentor-inbox"
-            className="scroll-mt-24 border-t border-border/70 pt-10"
+            className="scroll-mt-40 border-t border-border/70 pt-8"
           >
             <MentorBookingInboxPanel
               onCountChange={setPendingCount}
@@ -259,162 +230,95 @@ export function ScheduleWorkspaceShell({
         </>
       )}
 
-      {/* Mobile backdrop only when floating panel is open */}
-      <AnimatePresence>
-        {dockOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
-            className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[1px] md:hidden"
-            aria-hidden="true"
-            onClick={() => setDockOpen(false)}
-          />
-        )}
-      </AnimatePresence>
-
-      {/* Bottom-Left Floating Page Navigation Dock (matches Program Detail, /programs, /orders, /wallet, /workspace) */}
-      <div
+      {/* Bottom-Left Separate Floating Rail Buttons (exact match with /programs & /store) */}
+      <nav
         ref={dockRef}
         aria-label="Navigasi bagian halaman Schedule"
-        className="fixed bottom-[76px] left-3 z-40 md:bottom-6 md:left-6"
+        className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] left-3 z-40 md:bottom-6 md:left-6"
       >
-        <AnimatePresence>
-          {dockOpen && (
-            <motion.div
-              key="schedule-page-nav-panel"
-              initial={{ opacity: 0, y: 10, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 10, scale: 0.98 }}
-              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-              className="absolute bottom-full left-0 mb-3 flex max-h-[68vh] w-[calc(100vw-24px)] max-w-[320px] flex-col overflow-hidden rounded-2xl border border-border bg-card/98 shadow-2xl backdrop-blur-md"
-            >
-              {/* Panel Header */}
-              <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                    <ListTree className="size-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <h3 className="truncate text-sm font-semibold leading-tight text-foreground">
-                      Navigasi Halaman
-                    </h3>
-                    <p className="truncate text-[11px] leading-tight text-muted-foreground tabular-nums">
-                      {role === 'mentor' ? 'Schedule Mentor' : 'Schedule Student'} · {sections.length}{' '}
-                      bagian
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setDockOpen(false)}
-                  aria-label="Tutup panel navigasi"
-                  className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                >
-                  <X className="size-4" />
-                </button>
-              </div>
+        <div className="flex flex-col items-start gap-2">
+          {sections.map((sec) => {
+            const isActive = activeSectionId === sec.id;
+            const Icon = sec.icon;
+            const tone =
+              sec.id === 'schedule-calendar'
+                ? {
+                    active: 'border-chart-2 bg-chart-2 text-primary-foreground',
+                    idleIcon: 'text-chart-2',
+                    shortLabel: 'Kalender',
+                  }
+                : sec.id === 'schedule-request'
+                  ? {
+                      active: 'border-primary bg-primary text-primary-foreground',
+                      idleIcon: 'text-primary',
+                      shortLabel: 'Kuota',
+                    }
+                  : sec.id === 'schedule-slots'
+                    ? {
+                        active: 'border-chart-3 bg-chart-3 text-primary-foreground',
+                        idleIcon: 'text-chart-3',
+                        shortLabel: 'Slot',
+                      }
+                    : {
+                        active: 'border-chart-4 bg-chart-4 text-primary-foreground',
+                        idleIcon: 'text-chart-4',
+                        shortLabel: role === 'mentor' ? 'Inbox' : 'Escrow',
+                      };
 
-              {/* Panel Body — In-Page Anchor Links */}
-              <div className="space-y-1.5 overflow-y-auto p-3">
-                {sections.map((sec, idx) => {
-                  const isActive = activeSectionId === sec.id;
-                  const Icon = sec.icon;
-                  return (
-                    <button
-                      key={sec.id}
-                      type="button"
-                      onClick={() => jumpToSection(sec.id)}
-                      className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors ${
-                        isActive
-                          ? 'border-primary/35 bg-primary/5'
-                          : 'border-border/60 bg-background/50 hover:bg-muted/60'
-                      }`}
-                    >
-                      <span
-                        className={`flex size-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-semibold tabular-nums ${
-                          isActive
-                            ? 'bg-primary text-primary-foreground'
-                            : 'bg-muted text-muted-foreground'
-                        }`}
-                      >
-                        <Icon className="size-3.5" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <p
-                            className={`truncate text-xs ${
-                              isActive ? 'font-semibold text-foreground' : 'font-medium text-foreground/90'
-                            }`}
-                          >
-                            {idx + 1}. {sec.label}
-                          </p>
-                          {Boolean(sec.badge && sec.badge > 0) && (
-                            <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-zinc-950 tabular-nums">
-                              {sec.badge}
-                            </span>
-                          )}
-                        </div>
-                        <p className="truncate text-[10px] text-muted-foreground">
-                          {sec.description}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Mentor quick shortcut for Teaching Available Time */}
-              {role === 'mentor' && (
-                <div className="border-t border-border bg-muted/20 p-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDockOpen(false);
-                      setAvailableDialogOpen(true);
-                    }}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+            return (
+              <button
+                key={sec.id}
+                type="button"
+                onClick={() => jumpToSection(sec.id)}
+                aria-current={isActive ? 'location' : undefined}
+                aria-label={sec.label}
+                title={sec.label}
+                className={`group relative flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  isActive
+                    ? tone.active
+                    : 'border-border bg-card/95 text-foreground hover:bg-card'
+                }`}
+              >
+                <Icon
+                  className={`size-4 shrink-0 ${isActive ? 'text-primary-foreground' : tone.idleIcon}`}
+                />
+                <span className="ml-0 max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-200 md:group-hover:ml-2 md:group-hover:max-w-[110px] md:group-hover:opacity-100">
+                  {tone.shortLabel}
+                </span>
+                {Boolean(sec.badge && sec.badge > 0) && (
+                  <span
+                    className="absolute -right-1 -top-1 inline-flex size-[18px] items-center justify-center rounded-full border-2 border-card bg-foreground text-[10px] font-bold text-background tabular-nums"
+                    aria-label={`${sec.badge} menunggu`}
                   >
-                    <CrossedToolsIcon className="size-3.5 text-primary" />
-                    Atur Teaching Available Time
-                  </button>
-                </div>
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>
+                    {sec.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
 
-        {/* Bottom-Left Trigger Button */}
-        <div className="flex flex-col items-stretch gap-1 rounded-2xl border border-border/90 bg-card/95 p-1.5 shadow-lg backdrop-blur-md">
-          <button
-            type="button"
-            onClick={() => setDockOpen((prev) => !prev)}
-            aria-expanded={dockOpen}
-            aria-label="Buka navigasi halaman Schedule"
-            title="Navigasi Halaman Schedule"
-            className={`relative flex h-10 min-w-10 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-              dockOpen
-                ? 'bg-primary text-primary-foreground shadow-sm'
-                : 'text-foreground hover:bg-muted'
-            }`}
-          >
-            {dockOpen ? (
-              <X className="size-4 shrink-0" />
-            ) : (
-              <ListTree className="size-4 shrink-0" />
-            )}
-            <span className="text-[11px] font-semibold tabular-nums">
-              {dockOpen ? 'Tutup' : `${activeIndex + 1}/${sections.length}`}
-            </span>
-            {!dockOpen && pendingCount > 0 && (
-              <span className="absolute -right-1 -top-1 inline-flex size-4 items-center justify-center rounded-full bg-amber-500 text-[9px] font-bold text-zinc-950 tabular-nums shadow-sm">
-                {pendingCount}
+          {role === 'mentor' && (
+            <button
+              type="button"
+              onClick={() => setAvailableDialogOpen(true)}
+              aria-label="Atur Teaching Available Time"
+              title="Teaching Available Time"
+              className={`group relative flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                availableDialogOpen
+                  ? 'border-primary bg-primary text-primary-foreground'
+                  : 'border-border bg-card/95 text-foreground hover:bg-card'
+              }`}
+            >
+              <CrossedToolsIcon
+                className={`size-4 shrink-0 ${availableDialogOpen ? 'text-primary-foreground' : 'text-primary'}`}
+              />
+              <span className="ml-0 max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-200 md:group-hover:ml-2 md:group-hover:max-w-[120px] md:group-hover:opacity-100">
+                Waktu Mengajar
               </span>
-            )}
-          </button>
+            </button>
+          )}
         </div>
-      </div>
+      </nav>
     </div>
   );
 }

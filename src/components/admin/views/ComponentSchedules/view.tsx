@@ -33,6 +33,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { apiService } from '@/lib/api';
+import { alertActions } from '@/store/useAlertStore';
 import { ComponentFloatingPanel } from '../ComponentToolsShared/FloatingPanel';
 
 interface ScheduleDefinition {
@@ -260,7 +261,7 @@ export default function ComponentSchedulesView() {
       setIsDefModalOpen(false);
       await fetchData();
     } catch (err: any) {
-      alert(err?.response?.data?.message || err?.message || 'Gagal menyimpan template jadwal.');
+      alertActions.error('Gagal menyimpan template', err?.response?.data?.message || err?.message || 'Gagal menyimpan template jadwal.');
     }
   };
 
@@ -305,7 +306,7 @@ export default function ComponentSchedulesView() {
       setQrModalSession(updated);
       setCheckinFeedback(null);
     } catch (err: any) {
-      alert(err?.response?.data?.message || err?.message || 'Gagal memulai sesi.');
+      alertActions.error('Gagal memulai sesi', err?.response?.data?.message || err?.message || 'Gagal memulai sesi.');
     }
   };
 
@@ -358,7 +359,7 @@ export default function ComponentSchedulesView() {
       setTransferReason('');
       await fetchData();
     } catch (err: any) {
-      alert(err?.response?.data?.message || err?.message || 'Gagal mengalihkan mentor.');
+      alertActions.error('Gagal mengalihkan mentor', err?.response?.data?.message || err?.message || 'Gagal mengalihkan mentor.');
     }
   };
 
@@ -373,7 +374,7 @@ export default function ComponentSchedulesView() {
       setPhotoUrl('');
       await fetchData();
     } catch (err: any) {
-      alert(err?.response?.data?.message || err?.message || 'Gagal menyimpan foto dokumentasi.');
+      alertActions.error('Gagal menyimpan foto', err?.response?.data?.message || err?.message || 'Gagal menyimpan foto dokumentasi.');
     }
   };
 

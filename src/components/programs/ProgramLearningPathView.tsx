@@ -578,9 +578,7 @@ export function ProgramLearningPathView<T extends LearningPathComponentLike>({
                     <p className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground tabular-nums">
                       <StatusIcon
                         className={`size-3 shrink-0 ${
-                          path.allUnlocked
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-amber-600/80 dark:text-amber-400/80'
+                          path.allUnlocked ? 'text-chart-3' : 'text-chart-4'
                         }`}
                       />
                       <span>
@@ -660,7 +658,7 @@ export function ProgramLearningPathView<T extends LearningPathComponentLike>({
                     <span
                       className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${
                         path.allUnlocked
-                          ? 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                          ? 'bg-chart-3/15 text-chart-3'
                           : 'bg-secondary text-muted-foreground'
                       }`}
                       title={headerStatusLabel}
@@ -677,9 +675,7 @@ export function ProgramLearningPathView<T extends LearningPathComponentLike>({
                         <span aria-hidden="true"> · </span>
                         <span
                           className={
-                            path.allUnlocked
-                              ? 'font-medium text-emerald-700 dark:text-emerald-400'
-                              : ''
+                            path.allUnlocked ? 'font-semibold text-chart-3' : ''
                           }
                         >
                           {headerStatusLabel}
@@ -776,7 +772,7 @@ export function ProgramLearningPathView<T extends LearningPathComponentLike>({
                                         className={`inline-flex items-center gap-1 px-1.5 py-0 text-[10px] font-medium ${
                                           lockState.locked
                                             ? 'border-border bg-muted/60 text-muted-foreground'
-                                            : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                            : 'border-chart-3/35 bg-chart-3/12 text-chart-3'
                                         }`}
                                       >
                                         <ItemLockIcon className="size-2.5" />
@@ -949,9 +945,7 @@ export function ProgramLearningPathView<T extends LearningPathComponentLike>({
                               <p className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground tabular-nums">
                                 <StatusIcon
                                   className={`size-3 shrink-0 ${
-                                    path.allUnlocked
-                                      ? 'text-emerald-600 dark:text-emerald-400'
-                                      : 'text-amber-600/80 dark:text-amber-400/80'
+                                    path.allUnlocked ? 'text-chart-3' : 'text-chart-4'
                                   }`}
                                 />
                                 <span>
@@ -1016,7 +1010,7 @@ export function ProgramLearningPathView<T extends LearningPathComponentLike>({
                                             className={`size-3 shrink-0 ${
                                               lockState.locked
                                                 ? 'text-muted-foreground/60'
-                                                : 'text-emerald-600 dark:text-emerald-400'
+                                                : 'text-chart-3'
                                             }`}
                                           />
                                         </button>

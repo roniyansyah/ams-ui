@@ -173,7 +173,7 @@ export default function MonitorProctoringView() {
         fetchTokens();
       }
     } catch (err: any) {
-      alert(err.message || 'Gagal membuat token');
+      alertActions.error('Gagal membuat token', err.message || 'Gagal membuat token');
     } finally {
       setIsGeneratingToken(false);
     }
@@ -192,7 +192,7 @@ export default function MonitorProctoringView() {
       setActionReason('');
       fetchAttempts();
     } catch (err: any) {
-      alert(err.message || 'Gagal mengeksekusi aksi pengawas');
+      alertActions.error('Aksi pengawas gagal', err.message || 'Gagal mengeksekusi aksi pengawas');
     } finally {
       setIsSubmittingAction(false);
     }

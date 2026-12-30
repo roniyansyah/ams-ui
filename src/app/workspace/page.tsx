@@ -14,17 +14,18 @@ import {
   ChevronUp,
   FolderOpen,
   Info,
+  Layers,
   LayoutGrid,
   RefreshCw,
   RotateCcw,
   Search,
-  SlidersHorizontal,
   Tag,
   TrendingUp,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion, useMotionValueEvent, useScroll } from 'framer-motion';
 import ProtectedRoute from '@/components/ProtectedRoute';
+import { getProgramPalette } from '@/components/programs/ProgramCard';
 import {
   CategoryFilterContent,
   TagFilterContent,
@@ -71,10 +72,50 @@ const FLOATING_TABS: Array<{
   id: WorkspaceTab;
   label: string;
   icon: typeof BookOpen;
+  pillClass: string;
+  inactiveClass: string;
+  headerTextClass: string;
+  headerBadgeClass: string;
+  headerBorderClass: string;
+  headerWashClass: string;
+  topStripClass: string;
 }> = [
-  { id: 'programs', label: 'My Programs', icon: BookOpen },
-  { id: 'schedule', label: 'Schedule', icon: CalendarDays },
-  { id: 'materials', label: 'Materials', icon: FolderOpen },
+  {
+    id: 'programs',
+    label: 'My Programs',
+    icon: BookOpen,
+    pillClass: 'bg-primary',
+    inactiveClass: 'text-primary hover:bg-primary/10',
+    headerTextClass: 'text-primary',
+    headerBadgeClass: 'border-primary/30 bg-primary/12 text-primary',
+    headerBorderClass: 'border-primary/25',
+    headerWashClass: 'from-primary/10 via-card to-chart-2/10',
+    topStripClass: 'from-primary via-chart-2 to-chart-4',
+  },
+  {
+    id: 'schedule',
+    label: 'Schedule',
+    icon: CalendarDays,
+    pillClass: 'bg-chart-2',
+    inactiveClass: 'text-chart-2 hover:bg-chart-2/10',
+    headerTextClass: 'text-chart-2',
+    headerBadgeClass: 'border-chart-2/30 bg-chart-2/12 text-chart-2',
+    headerBorderClass: 'border-chart-2/30',
+    headerWashClass: 'from-chart-2/12 via-card to-primary/10',
+    topStripClass: 'from-chart-2 via-primary to-chart-3',
+  },
+  {
+    id: 'materials',
+    label: 'Materials',
+    icon: FolderOpen,
+    pillClass: 'bg-chart-3',
+    inactiveClass: 'text-chart-3 hover:bg-chart-3/10',
+    headerTextClass: 'text-chart-3',
+    headerBadgeClass: 'border-chart-3/30 bg-chart-3/12 text-chart-3',
+    headerBorderClass: 'border-chart-3/30',
+    headerWashClass: 'from-chart-3/12 via-card to-chart-2/10',
+    topStripClass: 'from-chart-3 via-chart-2 to-primary',
+  },
 ];
 
 const SORT_OPTIONS: Array<{ id: SortOption; label: string }> = [
@@ -103,17 +144,17 @@ function formatDate(value?: string | null): string {
 
 function getStatusBadgeClass(status: AccessStatus, isArchived: boolean): string {
   if (isArchived) {
-    return 'border-zinc-400/40 bg-zinc-500/10 text-zinc-700 dark:text-zinc-300';
+    return 'border-border bg-muted text-muted-foreground';
   }
   switch (status) {
     case 'ACTIVE':
-      return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
+      return 'border-chart-3/35 bg-chart-3/12 text-chart-3';
     case 'WAITING':
-      return 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300';
+      return 'border-chart-4/35 bg-chart-4/12 text-chart-4';
     case 'COMPLETED':
-      return 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300';
+      return 'border-chart-2/35 bg-chart-2/12 text-chart-2';
     default:
-      return 'border-border bg-muted/60 text-muted-foreground';
+      return 'border-border bg-muted text-muted-foreground';
   }
 }
 
@@ -162,17 +203,6 @@ function matchesMode(access: WorkspaceAccess, selectedMode: string): boolean {
   return true;
 }
 
-function getCoverTone(categoryType?: string | null): string {
-  switch (categoryType) {
-    case 'Chapter':
-      return 'from-amber-50 to-stone-100 dark:from-amber-950/35 dark:to-zinc-900';
-    case 'Partnership':
-      return 'from-sky-50 to-slate-100 dark:from-sky-950/35 dark:to-zinc-900';
-    default:
-      return 'from-stone-100 to-zinc-200/80 dark:from-zinc-800/80 dark:to-zinc-900';
-  }
-}
-
 function AccessCard({
   access,
   onArchive,
@@ -184,21 +214,33 @@ function AccessCard({
 }) {
   const isArchived = Boolean(access.archived_at);
   const coverSrc = access.program.cover_url || access.program.thumbnail_url;
-  const visibleTags = access.program.tags?.slice(0, 3) ?? [];
+  const visibleTags = access.program.tags?.slice(0, 2) ?? [];
   const extraTagCount = Math.max(0, (access.program.tags?.length ?? 0) - visibleTags.length);
   const showCornerBadge = isArchived || access.status !== 'ACTIVE';
+  const progressPct = Math.max(0, Math.min(100, Math.round(access.progress?.percent ?? 0)));
+  const palette = getProgramPalette(access.program.category_type);
+  const metaParts = [
+    access.program.category_type,
+    ...visibleTags.map((tag) => tag.name),
+  ].filter((v): v is string => Boolean(v));
 
   return (
     <motion.article
       layout
-      initial={{ opacity: 0, y: 10 }}
+      initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
       className="h-full"
     >
-      <Card className="group flex h-full flex-col overflow-hidden rounded-2xl border-border bg-card shadow-none transition-colors hover:border-foreground/25">
-        {/* Program Cover with top-left icon actions (TrendingUp Detail + Archive/Restore) */}
+      <Card
+        className={`group flex h-full flex-col overflow-hidden rounded-2xl border shadow-none transition-colors ${palette.cardSurface}`}
+      >
+        {/* Top category bar matching /programs */}
+        <div className={`h-1 w-full shrink-0 ${palette.bar}`} aria-hidden="true" />
+
+        {/* Program Cover matching /programs palette tone */}
         <div
-          className={`relative aspect-[16/10] w-full shrink-0 overflow-hidden bg-gradient-to-br ${getCoverTone(access.program.category_type)}`}
+          className={`relative aspect-[16/10] w-full shrink-0 overflow-hidden border-b bg-gradient-to-br ${palette.divider} ${palette.tone}`}
         >
           <Link
             href={`/workspace/accesses/${access.id}`}
@@ -209,22 +251,23 @@ function AccessCard({
               <img
                 src={coverSrc}
                 alt={access.program.name}
+                referrerPolicy="no-referrer"
                 className="size-full object-cover transition-transform duration-300 group-hover:scale-105"
               />
             ) : (
-              <div className="grid size-full place-items-center text-muted-foreground/45 transition-transform duration-300 group-hover:scale-105">
+              <div className={`grid size-full place-items-center opacity-45 transition-transform duration-300 group-hover:scale-105 ${palette.icon}`}>
                 <BookOpen className="size-10" strokeWidth={1.5} />
               </div>
             )}
           </Link>
 
-          {/* Top-left floating icon actions: Detail Program (TrendingUp) & Archive/Restore */}
+          {/* Top-left solid action icons matching /programs card tone */}
           <div className="absolute left-2.5 top-2.5 z-10 flex items-center gap-1.5">
             <Button
               asChild
               variant="secondary"
               size="icon"
-              className="size-8 rounded-lg border border-border/70 bg-background/90 text-foreground shadow-sm backdrop-blur-md transition-colors hover:bg-primary hover:text-primary-foreground"
+              className="size-8 rounded-lg border border-border bg-card text-foreground shadow-none transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground"
             >
               <Link
                 href={`/workspace/accesses/${access.id}`}
@@ -240,7 +283,7 @@ function AccessCard({
                 type="button"
                 variant="secondary"
                 size="icon"
-                className="size-8 rounded-lg border border-border/70 bg-background/90 text-foreground shadow-sm backdrop-blur-md transition-colors hover:bg-primary hover:text-primary-foreground"
+                className="size-8 rounded-lg border border-border bg-card text-foreground shadow-none transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground"
                 title="Pulihkan ke daftar utama"
                 aria-label={`Pulihkan ${access.program.name}`}
                 onClick={(e) => {
@@ -255,7 +298,7 @@ function AccessCard({
                 type="button"
                 variant="secondary"
                 size="icon"
-                className="size-8 rounded-lg border border-border/70 bg-background/90 text-muted-foreground shadow-sm backdrop-blur-md transition-colors hover:bg-background hover:text-foreground"
+                className="size-8 rounded-lg border border-border bg-card text-muted-foreground shadow-none transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground"
                 title="Arsipkan program"
                 aria-label={`Arsipkan ${access.program.name}`}
                 onClick={(e) => {
@@ -271,45 +314,61 @@ function AccessCard({
           {showCornerBadge && (
             <Badge
               variant="outline"
-              className={`absolute right-2.5 top-2.5 border backdrop-blur-sm text-[10px] font-medium ${getStatusBadgeClass(access.status, isArchived)}`}
+              className={`absolute right-2.5 top-2.5 border bg-card text-[10px] font-medium ${getStatusBadgeClass(access.status, isArchived)}`}
             >
               {getStatusText(access.status, isArchived)}
             </Badge>
           )}
         </div>
 
-        {/* Ultra-clean Bottom Section: Title, Category & Related Tags only */}
-        <CardContent className="flex flex-1 flex-col gap-2 p-4">
-          <Link
-            href={`/workspace/accesses/${access.id}`}
-            className="line-clamp-2 text-base font-semibold leading-snug tracking-tight text-foreground transition-colors hover:text-primary"
-          >
-            {access.program.name}
-          </Link>
+        {/* Clean Card Body matching /programs colors & compact progress bar */}
+        <CardContent className="flex flex-1 flex-col gap-2.5 p-4">
+          <div className="flex items-start justify-between gap-2">
+            <Link
+              href={`/workspace/accesses/${access.id}`}
+              className="line-clamp-2 flex-1 text-base font-semibold leading-snug tracking-tight text-foreground transition-colors hover:text-primary"
+            >
+              {access.program.name}
+            </Link>
+          </div>
 
-          {(access.program.category_type || visibleTags.length > 0) && (
-            <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-1">
-              {access.program.category_type && (
-                <Badge variant="outline" className="px-2 py-0.5 text-[10px] font-medium">
-                  {access.program.category_type}
-                </Badge>
-              )}
-              {visibleTags.map((tag) => (
-                <Badge
-                  key={tag.code}
-                  variant="secondary"
-                  className="px-2 py-0.5 text-[10px] font-normal"
-                >
-                  {tag.name}
-                </Badge>
-              ))}
-              {extraTagCount > 0 && (
-                <span className="text-[10px] font-medium text-muted-foreground">
-                  +{extraTagCount}
-                </span>
-              )}
-            </div>
+          {metaParts.length > 0 && (
+            <p className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
+              <span className={`size-1.5 shrink-0 rounded-[1px] ${palette.dot}`} aria-hidden="true" />
+              <span className="truncate">
+                {metaParts.join(' · ')}
+                {extraTagCount > 0 ? ` · +${extraTagCount}` : ''}
+              </span>
+            </p>
           )}
+
+          {/* Compact Progress Bar matching /programs category palette */}
+          <div className={`mt-auto space-y-1.5 border-t pt-3 ${palette.divider}`}>
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-muted-foreground">Progres belajar</span>
+              <span className={`font-semibold tabular-nums ${palette.accentText}`}>
+                {progressPct}%
+              </span>
+            </div>
+            <div
+              className="h-1.5 w-full overflow-hidden rounded-full bg-secondary"
+              role="progressbar"
+              aria-valuenow={progressPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label={`Progres ${access.program.name}: ${progressPct}%`}
+            >
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${palette.bar}`}
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            {access.batch?.code && (
+              <p className="truncate text-[10px] text-muted-foreground tabular-nums">
+                Batch: {access.batch.code}
+              </p>
+            )}
+          </div>
         </CardContent>
       </Card>
     </motion.article>
@@ -674,20 +733,25 @@ export default function WorkspacePage() {
     ? getGroupTone(activeTagObj.group?.trim() || 'Tag Lainnya')
     : null;
 
+  const activeTabTheme =
+    FLOATING_TABS.find((t) => t.id === activeTab) ?? FLOATING_TABS[0];
+  const typeTone = getGroupTone('Tipe Program');
+  const modeTone = getGroupTone('Mode Belajar');
+
   return (
     <ProtectedRoute>
-      {/* Floating Sub-Header Menu directly beneath TopBar (Desktop & Mobile) — hides on scroll down matching TopBar */}
+      {/* Floating Sub-Header Tab Bar detached beneath TopBar — 3-col balanced fit on mobile, hides on scroll down */}
       <motion.nav
         aria-label="Navigasi Workspace"
         variants={{
           visible: { y: 0, opacity: 1 },
-          hidden: { y: -140, opacity: 0 },
+          hidden: { y: -160, opacity: 0 },
         }}
         animate={navHidden ? 'hidden' : 'visible'}
         transition={{ duration: 0.3, ease: 'easeInOut' }}
-        className="fixed left-1/2 top-[76px] z-30 w-[calc(100%-24px)] max-w-fit -translate-x-1/2 md:top-[76px]"
+        className="fixed left-1/2 top-[88px] z-30 w-[calc(100%-24px)] max-w-[460px] -translate-x-1/2 sm:w-auto sm:max-w-none md:top-[78px]"
       >
-        <div className="flex items-center gap-1 overflow-x-auto rounded-2xl border border-border/90 bg-background/92 p-1 shadow-lg backdrop-blur-md">
+        <div className="grid grid-cols-3 items-center gap-1 rounded-2xl border border-primary/20 bg-card/98 p-1 shadow-md backdrop-blur-md sm:flex sm:gap-1.5 sm:p-1.5">
           {FLOATING_TABS.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -697,40 +761,81 @@ export default function WorkspacePage() {
                 type="button"
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => handleTabChange(tab.id)}
-                className={`relative flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors sm:px-4 sm:text-sm ${
+                className={`relative flex min-h-10 min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-2 text-[11px] font-semibold tracking-[-0.01em] transition-colors sm:shrink-0 sm:gap-2 sm:px-4 sm:text-sm sm:tracking-normal ${
                   isActive
                     ? 'text-primary-foreground'
-                    : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+                    : tab.inactiveClass
                 }`}
               >
                 {isActive && (
                   <motion.span
-                    layoutId="workspaceFloatingTabIndicator"
-                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    className="absolute inset-0 -z-10 rounded-xl bg-primary shadow-sm"
+                    layoutId="workspaceFloatingTabPill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className={`absolute inset-0 rounded-xl ${tab.pillClass}`}
+                    aria-hidden="true"
                   />
                 )}
-                <Icon className="size-3.5 shrink-0 sm:size-4" />
-                <span>{tab.label}</span>
+                <Icon className="relative z-10 size-3.5 shrink-0 sm:size-4" />
+                <span className="relative z-10 truncate">{tab.label}</span>
               </button>
             );
           })}
         </div>
       </motion.nav>
 
-      <main className="mx-auto min-h-[70vh] w-full max-w-7xl px-4 pb-44 pt-[76px] sm:px-6 sm:pt-[84px] md:pb-24 lg:px-8">
-        <header className="border-b border-border pb-7">
-          <div className="mb-2 flex items-center gap-2">
-            <span className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">
-              {headerEyebrow}
-            </span>
+      <main className="mx-auto min-h-[70vh] w-full max-w-7xl px-4 pb-44 pt-[152px] sm:px-6 md:pb-24 md:pt-[144px] lg:px-8">
+        {/* Clean Header Card matching /programs aesthetic & active tab palette */}
+        <header
+          className={`relative overflow-hidden rounded-3xl border bg-gradient-to-br p-5 shadow-sm transition-colors duration-200 sm:p-7 ${activeTabTheme.headerBorderClass} ${activeTabTheme.headerWashClass}`}
+        >
+          <div
+            className={`absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r ${activeTabTheme.topStripClass}`}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 flex flex-col justify-between gap-4 md:flex-row md:items-end">
+            <div className="max-w-2xl space-y-2">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold ${activeTabTheme.headerBadgeClass}`}
+              >
+                {headerEyebrow}
+              </span>
+              <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl md:text-4xl">
+                Workspace
+              </h1>
+              <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
+                {headerDescription}
+              </p>
+            </div>
+
+            {activeTab === 'programs' && (
+              <div className="flex shrink-0 flex-wrap gap-2.5 tabular-nums">
+                <div className="rounded-2xl border border-chart-2/30 bg-chart-2/12 px-4 py-2">
+                  <p className="text-[11px] font-semibold text-chart-2">Aktif</p>
+                  <p className="text-lg font-bold text-foreground sm:text-xl">
+                    {statusCounts.ACTIVE}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-chart-3/30 bg-chart-3/12 px-4 py-2">
+                  <p className="text-[11px] font-semibold text-chart-3">Selesai</p>
+                  <p className="text-lg font-bold text-foreground sm:text-xl">
+                    {statusCounts.COMPLETED}
+                  </p>
+                </div>
+                {statusCounts.ARCHIVED > 0 && (
+                  <div className="rounded-2xl border border-chart-4/30 bg-chart-4/12 px-4 py-2">
+                    <p className="text-[11px] font-semibold text-chart-4">Arsip</p>
+                    <p className="text-lg font-bold text-foreground sm:text-xl">
+                      {statusCounts.ARCHIVED}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">Workspace</h1>
-          <p className="mt-3 max-w-2xl text-muted-foreground">{headerDescription}</p>
         </header>
 
         {activeTab === 'schedule' ? (
-          <div className="mt-8">
+          <div className="mt-7">
             {isMentorRole ? (
               <MentorWorkspaceView />
             ) : (
@@ -741,18 +846,18 @@ export default function WorkspacePage() {
             )}
           </div>
         ) : activeTab === 'materials' ? (
-          <div className="mt-8">
+          <div className="mt-7">
             <WorkspaceMaterialsView accesses={activeAccesses} accessesLoading={loading} />
           </div>
         ) : (
           <>
-            {/* Collapsible Usage Guide (directly before toolbar & table/grid) */}
-            <section className="mt-6 overflow-hidden rounded-2xl border border-border bg-card/80">
+            {/* Collapsible Usage Guide — matching /programs primary palette */}
+            <section className="mt-6 overflow-hidden rounded-2xl border border-primary/20 bg-card">
               <button
                 type="button"
                 onClick={() => setGuideOpen((prev) => !prev)}
                 aria-expanded={guideOpen}
-                className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/40 sm:px-5"
+                className="flex w-full items-center justify-between gap-3 bg-primary/[0.04] px-4 py-3 text-left transition-colors hover:bg-primary/[0.08] sm:px-5"
               >
                 <span className="flex min-w-0 items-center gap-2 text-xs font-semibold text-foreground sm:text-sm">
                   <Info className="size-4 shrink-0 text-primary" />
@@ -774,74 +879,169 @@ export default function WorkspacePage() {
                     transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                     className="overflow-hidden border-t border-border"
                   >
-                    <div className="p-4 text-xs leading-relaxed text-muted-foreground sm:p-5 sm:text-sm">
-                      <ul className="grid gap-2.5 sm:grid-cols-2">
-                        <li className="flex items-start gap-2.5 rounded-xl border border-border/60 bg-muted/25 p-3">
-                          <ChevronRight className="mt-0.5 size-4 shrink-0 text-primary" />
-                          <span>
-                            <strong className="text-foreground">Detail Program:</strong>{' '}
-                            Membuka halaman ruang kelas program yang di dalamnya sudah tersedia{' '}
-                            <strong>Materi (Class)</strong>, <strong>Jadwal Sesi</strong>,{' '}
-                            <strong>CBT / Ujian</strong>, dan <strong>Sertifikat Kelulusan</strong>.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5 rounded-xl border border-border/60 bg-muted/25 p-3">
-                          <Archive className="mt-0.5 size-4 shrink-0 text-zinc-600 dark:text-zinc-300" />
-                          <span>
-                            <strong className="text-foreground">Arsipkan / Pulihkan:</strong>{' '}
-                            Menyembunyikan kartu dari daftar utama tanpa menghapus hak akses belajar.
-                            Buka filter <strong>Arsip</strong> di panel kiri bawah untuk memulihkan kapan saja.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5 rounded-xl border border-border/60 bg-muted/25 p-3">
-                          <CalendarDays className="mt-0.5 size-4 shrink-0 text-sky-600 dark:text-sky-400" />
-                          <span>
-                            <strong className="text-foreground">Tentang Tab Schedule:</strong>{' '}
-                            Tab <strong>Schedule</strong> di Workspace saat ini menampilkan jadwal mengajar &amp; honor mentor (A-Teams). Jadwal sesi kelas siswa dapat dilihat di dalam <strong>Detail Program</strong> masing-masing.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5 rounded-xl border border-border/60 bg-muted/25 p-3">
-                          <LayoutGrid className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                          <span>
-                            <strong className="text-foreground">Tampilan &amp; Filter Kiri Bawah:</strong>{' '}
-                            Tampilan bawaan adalah <strong>Grid</strong> (2 kolom di mobile, adaptif 3 kolom di layar lebih besar) dan dapat diubah ke <strong>List</strong>. Gunakan panel mengambang kiri bawah untuk mencari, memantau status, serta filter kategori &amp; tag.
-                          </span>
-                        </li>
-                      </ul>
-                    </div>
+                    <ul className="grid divide-y divide-border/70 text-xs leading-relaxed text-muted-foreground sm:grid-cols-2 sm:divide-y-0 sm:text-sm">
+                      <li className="flex items-start gap-2.5 p-4 sm:border-b sm:border-r sm:border-border/70">
+                        <ChevronRight className="mt-0.5 size-4 shrink-0 text-primary" />
+                        <span>
+                          <strong className="text-foreground">Detail Program:</strong>{' '}
+                          Membuka ruang kelas program berisi{' '}
+                          <strong className="text-foreground">Materi</strong>,{' '}
+                          <strong className="text-foreground">Jadwal Sesi</strong>,{' '}
+                          <strong className="text-foreground">CBT / Ujian</strong>, dan{' '}
+                          <strong className="text-foreground">Sertifikat Kelulusan</strong>.
+                        </span>
+                      </li>
+                      <li className="flex items-start gap-2.5 p-4 sm:border-b sm:border-border/70">
+                        <Archive className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                        <span>
+                          <strong className="text-foreground">Arsipkan / Pulihkan:</strong>{' '}
+                          Menyembunyikan kartu dari daftar utama tanpa menghapus hak akses belajar.
+                          Buka filter <strong className="text-foreground">Arsip</strong> di dock kiri bawah untuk memulihkan kapan saja.
+                        </span>
+                      </li>
+                      <li className="flex items-start gap-2.5 p-4 sm:border-r sm:border-border/70">
+                        <CalendarDays className="mt-0.5 size-4 shrink-0 text-chart-2" />
+                        <span>
+                          <strong className="text-foreground">Tab Schedule:</strong>{' '}
+                          Student dapat memantau agenda belajar lintas program, kuota, dan mengajukan jadwal mentor. Mentor mengelola jadwal mengajar, presensi, dan booking masuk.
+                        </span>
+                      </li>
+                      <li className="flex items-start gap-2.5 p-4">
+                        <LayoutGrid className="mt-0.5 size-4 shrink-0 text-chart-3" />
+                        <span>
+                          <strong className="text-foreground">Tampilan &amp; Filter:</strong>{' '}
+                          Ubah antara tampilan <strong className="text-foreground">Grid</strong> dan{' '}
+                          <strong className="text-foreground">List</strong> di toolbar atas. Gunakan dock kiri bawah untuk mencari serta memfilter status, kategori, dan tag.
+                        </span>
+                      </li>
+                    </ul>
                   </motion.div>
                 )}
               </AnimatePresence>
             </section>
 
-            {/* Minimalist Toolbar: Count + Active Chips (only when non-default) | Sort, Refresh & ViewToggle */}
+            {/* Restored Complete Toolbar: Count + Active Filter Chips | Sort, Refresh & ViewToggle */}
             <div
               ref={resultsRef}
-              className="mb-5 mt-5 flex flex-col gap-2.5 border-b border-border/70 pb-3.5 sm:flex-row sm:items-center sm:justify-between"
+              className="mb-5 mt-5 flex flex-col gap-3 border-b border-border pb-4 lg:flex-row lg:items-center lg:justify-between"
             >
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="text-xs text-muted-foreground tabular-nums sm:text-sm">
                   <strong className="font-semibold text-foreground">{filteredAndSorted.length}</strong>{' '}
                   program
                 </span>
 
+                {searchActive && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-card px-2 text-xs font-medium text-foreground transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground"
+                  >
+                    <span className="max-w-[140px] truncate">&ldquo;{search.trim()}&rdquo;</span>
+                    <X className="size-3 shrink-0" />
+                  </button>
+                )}
+
                 {statusFilter !== 'ACTIVE' && (
                   <button
                     type="button"
                     onClick={() => setStatusFilter('ACTIVE')}
-                    className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-muted/50 px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-card px-2 text-xs font-medium text-foreground transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground"
                   >
                     <span>{STATUS_LABELS[statusFilter]}</span>
-                    <X className="size-3 opacity-60" />
+                    <X className="size-3 shrink-0" />
                   </button>
                 )}
+
+                {selectedCategory && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCategory(null)}
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${typeTone.idle}`}
+                  >
+                    <span className={`size-1.5 rounded-[1px] ${typeTone.marker}`} aria-hidden="true" />
+                    <span>{selectedCategory}</span>
+                    <X className="size-3 shrink-0 opacity-70" />
+                  </button>
+                )}
+
+                {selectedMode && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMode(null)}
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${modeTone.idle}`}
+                  >
+                    <span className={`size-1.5 rounded-[1px] ${modeTone.marker}`} aria-hidden="true" />
+                    <span>{selectedMode}</span>
+                    <X className="size-3 shrink-0 opacity-70" />
+                  </button>
+                )}
+
+                {activeTagObj && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTag(null)}
+                    className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground ${
+                      activeTagTone ? activeTagTone.idle : 'border-border bg-card text-foreground'
+                    }`}
+                  >
+                    <span>{activeTagObj.name}</span>
+                    <X className="size-3 shrink-0" />
+                  </button>
+                )}
+
+                {hasAnyFilter && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-primary"
+                  >
+                    Reset semua
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  value={sortBy}
+                  onValueChange={(value) => setSortBy(value as SortOption)}
+                >
+                  <SelectTrigger
+                    aria-label="Urutkan program"
+                    className="h-9 w-[172px] rounded-lg border-border bg-card text-xs"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="border-border bg-popover text-popover-foreground">
+                    {SORT_OPTIONS.map((opt) => (
+                      <SelectItem key={opt.id} value={opt.id} className="text-xs">
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  disabled={loading}
+                  onClick={() => void fetchAllData()}
+                  aria-label="Muat ulang daftar program"
+                  title="Muat ulang"
+                  className="size-9 rounded-lg border-border bg-card text-foreground hover:border-primary hover:bg-primary hover:text-primary-foreground"
+                >
+                  <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
+                </Button>
+
+                <ViewToggle view={view} onViewChange={setView} className="bg-card" />
               </div>
             </div>
 
             {error && (
               <div
                 role="alert"
-                className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-950 dark:bg-red-950/40 dark:text-red-300"
+                className="mb-6 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive"
               >
                 {error}
               </div>
@@ -852,7 +1052,7 @@ export default function WorkspacePage() {
                 {[1, 2, 3, 4, 5, 6].map((item) => (
                   <div
                     key={item}
-                    className="h-64 animate-pulse rounded-2xl bg-zinc-100 dark:bg-zinc-900"
+                    className="h-72 animate-pulse rounded-2xl border border-border bg-muted"
                   />
                 ))}
               </div>
@@ -875,7 +1075,7 @@ export default function WorkspacePage() {
                     <div className="overflow-x-auto">
                       <table className="w-full border-collapse text-left text-sm">
                         <thead>
-                          <tr className="border-b border-border bg-muted/40 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          <tr className="border-b border-border bg-primary/[0.04] text-xs font-semibold text-muted-foreground">
                             <th className="min-w-[280px] px-5 py-3">
                               <button
                                 type="button"
@@ -892,7 +1092,7 @@ export default function WorkspacePage() {
                                 onClick={() => toggleColumnSort('progress')}
                                 className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-foreground"
                               >
-                                Progress {renderSortIcon('progress')}
+                                Progres {renderSortIcon('progress')}
                               </button>
                             </th>
                             <th className="whitespace-nowrap px-5 py-3 text-right">Aksi</th>
@@ -902,6 +1102,7 @@ export default function WorkspacePage() {
                           {paginatedAccesses.map((access) => {
                             const isArchived = Boolean(access.archived_at);
                             const coverSrc = access.program.cover_url || access.program.thumbnail_url;
+                            const palette = getProgramPalette(access.program.category_type);
                             const tagLabels = Array.from(
                               new Set(
                                 [
@@ -913,22 +1114,23 @@ export default function WorkspacePage() {
                             return (
                               <tr
                                 key={access.id}
-                                className="align-middle transition-colors hover:bg-muted/30"
+                                className={`border-l-4 align-middle transition-colors hover:bg-muted/30 ${palette.borderLeft}`}
                               >
                                 <td className="max-w-[440px] px-5 py-3.5">
                                   <div className="flex items-center gap-3.5">
                                     <Link
                                       href={`/workspace/accesses/${access.id}`}
-                                      className={`block size-12 shrink-0 overflow-hidden rounded-xl bg-gradient-to-br ${getCoverTone(access.program.category_type)}`}
+                                      className={`block size-12 shrink-0 overflow-hidden rounded-xl border bg-gradient-to-br ${palette.divider} ${palette.tone}`}
                                     >
                                       {coverSrc ? (
                                         <img
                                           src={coverSrc}
                                           alt={access.program.name}
+                                          referrerPolicy="no-referrer"
                                           className="size-full object-cover"
                                         />
                                       ) : (
-                                        <div className="grid size-full place-items-center text-muted-foreground/50">
+                                        <div className={`grid size-full place-items-center opacity-55 ${palette.icon}`}>
                                           <BookOpen className="size-5" strokeWidth={1.5} />
                                         </div>
                                       )}
@@ -964,11 +1166,11 @@ export default function WorkspacePage() {
                                   <div className="flex items-center gap-2.5">
                                     <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-secondary">
                                       <div
-                                        className="h-full rounded-full bg-primary transition-all duration-300"
+                                        className={`h-full rounded-full transition-all duration-300 ${palette.bar}`}
                                         style={{ width: `${access.progress.percent}%` }}
                                       />
                                     </div>
-                                    <span className="w-9 text-right text-xs font-medium tabular-nums text-muted-foreground">
+                                    <span className={`w-9 text-right text-xs font-semibold tabular-nums ${palette.accentText}`}>
                                       {access.progress.percent}%
                                     </span>
                                   </div>
@@ -1030,24 +1232,27 @@ export default function WorkspacePage() {
                           ].filter((v): v is string => Boolean(v))
                         )
                       );
+                      const progressPct = Math.max(0, Math.min(100, Math.round(access.progress?.percent ?? 0)));
+                      const palette = getProgramPalette(access.program.category_type);
                       return (
                         <Card
                           key={access.id}
-                          className="overflow-hidden rounded-2xl border-border bg-card shadow-none"
+                          className={`overflow-hidden rounded-2xl border border-l-4 shadow-none ${palette.cardSurface} ${palette.borderLeft}`}
                         >
                           <CardContent className="flex items-start gap-3 p-3">
                             <Link
                               href={`/workspace/accesses/${access.id}`}
-                              className={`block size-16 shrink-0 overflow-hidden rounded-xl bg-gradient-to-br ${getCoverTone(access.program.category_type)}`}
+                              className={`block size-16 shrink-0 overflow-hidden rounded-xl border bg-gradient-to-br ${palette.divider} ${palette.tone}`}
                             >
                               {coverSrc ? (
                                 <img
                                   src={coverSrc}
                                   alt={access.program.name}
+                                  referrerPolicy="no-referrer"
                                   className="size-full object-cover"
                                 />
                               ) : (
-                                <div className="grid size-full place-items-center text-muted-foreground/50">
+                                <div className={`grid size-full place-items-center opacity-55 ${palette.icon}`}>
                                   <BookOpen className="size-6" strokeWidth={1.5} />
                                 </div>
                               )}
@@ -1064,10 +1269,17 @@ export default function WorkspacePage() {
                                   {tagLabels.join(' · ')}
                                 </p>
                               )}
-                              <p className="line-clamp-1 text-[11px] text-muted-foreground">
-                                {access.program.short_description ||
-                                  'Akses materi, jadwal, dan evaluasi program.'}
-                              </p>
+                              <div className="flex items-center gap-2 pt-0.5">
+                                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-secondary">
+                                  <div
+                                    className={`h-full rounded-full transition-all duration-300 ${palette.bar}`}
+                                    style={{ width: `${progressPct}%` }}
+                                  />
+                                </div>
+                                <span className={`text-[11px] font-semibold tabular-nums ${palette.accentText}`}>
+                                  {progressPct}%
+                                </span>
+                              </div>
                               <div className="grid grid-cols-[1fr_auto] items-center gap-1.5 pt-1">
                                 <Button
                                   asChild
@@ -1241,7 +1453,7 @@ export default function WorkspacePage() {
               </nav>
             )}
 
-            {/* Mobile Backdrop */}
+            {/* Mobile Backdrop matching /programs & /store */}
             <AnimatePresence>
               {openPanel && (
                 <motion.div
@@ -1249,200 +1461,57 @@ export default function WorkspacePage() {
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.15 }}
-                  className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[1px] md:hidden"
+                  className="fixed inset-0 z-30 bg-foreground/25 backdrop-blur-[1px] md:hidden"
                   aria-hidden="true"
                   onClick={() => setOpenPanel(null)}
                 />
               )}
             </AnimatePresence>
 
-            {/* Bottom-Left Floating Dock & Panels (matching /programs & /orders) */}
+            {/* UNIFIED Bottom-Left Floating Side Panels A (Search), B (Status & Kategori), C (Tag) — exact match with /programs & /store */}
             <div
               ref={floatingDockRef}
-              aria-label="Panel pencarian, status, kategori, dan tag My Programs"
-              className="fixed bottom-[76px] left-3 z-40 md:bottom-6 md:left-6"
+              aria-label="Panel pencarian dan filter mengambang"
+              className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] left-3 z-40 md:bottom-6 md:left-6"
             >
+              {/* Expanded Panel: opens ABOVE rail on mobile, BESIDE rail on desktop */}
               <AnimatePresence>
                 {openPanel && (
                   <motion.div
                     key={openPanel}
-                    initial={{ opacity: 0, y: 10, scale: 0.98 }}
+                    initial={{ opacity: 0, y: 10, scale: 0.97 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 10, scale: 0.98 }}
-                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                    className={`absolute bottom-full left-0 mb-3 flex max-h-[68vh] flex-col overflow-hidden rounded-2xl border border-border bg-card/98 shadow-2xl backdrop-blur-md md:bottom-0 md:left-full md:mb-0 md:ml-3 md:max-h-[78vh] ${
+                    exit={{ opacity: 0, y: 10, scale: 0.97 }}
+                    transition={{ duration: 0.16 }}
+                    className={`absolute bottom-full left-0 mb-2.5 max-h-[56vh] overflow-y-auto rounded-2xl border border-border bg-card/98 p-4 shadow-xl backdrop-blur-md md:bottom-0 md:left-full md:mb-0 md:ml-3 md:max-h-[72vh] ${
                       openPanel === 'A'
-                        ? 'w-[calc(100vw-24px)] max-w-[360px] md:w-[340px]'
+                        ? 'w-[calc(100vw-24px)] md:w-[340px]'
                         : openPanel === 'B'
-                          ? 'w-[calc(100vw-24px)] max-w-[400px] md:w-[370px]'
-                          : 'w-[calc(100vw-24px)] max-w-[420px] md:w-[390px]'
+                          ? 'w-[calc(100vw-24px)] md:w-[368px]'
+                          : 'w-[calc(100vw-24px)] md:w-[440px]'
                     }`}
                   >
-                    {/* Panel Header */}
-                    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/30 px-4 py-3">
-                      <div className="flex items-center gap-2.5">
-                        <span
-                          className={`flex size-7 items-center justify-center rounded-lg ${
-                            openPanel === 'A'
-                              ? 'bg-primary/10 text-primary'
-                              : openPanel === 'B'
-                                ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400'
-                                : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                          }`}
-                        >
-                          {openPanel === 'A' && <Search className="size-4" />}
-                          {openPanel === 'B' && <SlidersHorizontal className="size-4" />}
-                          {openPanel === 'C' && <Tag className="size-4" />}
+                    {/* Panel Header matching /programs & /store */}
+                    <div className="mb-3 flex items-center justify-between gap-2 border-b border-border pb-2.5">
+                      <div className="flex items-center gap-2">
+                        {openPanel === 'A' && <Search className="size-4 text-primary" />}
+                        {openPanel === 'B' && <Layers className="size-4 text-chart-2" />}
+                        {openPanel === 'C' && <Tag className="size-4 text-chart-4" />}
+                        <span className="text-sm font-semibold text-foreground">
+                          {openPanel === 'A'
+                            ? 'Panel A · Cari Program'
+                            : openPanel === 'B'
+                              ? 'Panel B · Status & Kategori'
+                              : 'Panel C · Tag per Kelompok'}
                         </span>
-                        <div>
-                          <h3 className="text-sm font-semibold leading-tight text-foreground">
-                            {openPanel === 'A'
-                              ? 'Cari Program'
-                              : openPanel === 'B'
-                                ? 'Status, Arsip & Kategori'
-                                : 'Filter Tag'}
-                          </h3>
-                          <p className="text-[11px] leading-tight text-muted-foreground">
-                            {openPanel === 'A'
-                              ? 'Nama program, batch, topik, atau tag'
-                              : openPanel === 'B'
-                                ? 'Status enrollment, arsip, tipe & mode'
-                                : 'Pilih tag per kelompok'}
-                          </p>
-                        </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setOpenPanel(null)}
-                        aria-label="Tutup panel"
-                        className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      >
-                        <X className="size-4" />
-                      </button>
-                    </div>
 
-                    {/* Panel Body */}
-                    <div className="overflow-y-auto p-4">
-                      {openPanel === 'A' && (
-                        <div className="relative">
-                          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                          <Input
-                            ref={searchInputRef}
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') setOpenPanel(null);
-                            }}
-                            placeholder="Ketik nama program, batch, atau tag..."
-                            className="h-10 rounded-xl bg-background pl-9 pr-9 text-sm"
-                          />
-                          {search && (
-                            <button
-                              type="button"
-                              onClick={() => setSearch('')}
-                              aria-label="Hapus kata kunci"
-                              className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-                            >
-                              <X className="size-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {openPanel === 'B' && (
-                        <div className="space-y-4">
-                          {/* Status & Arsip with live stats inside floating panel */}
-                          <div>
-                            <div className="mb-2 flex items-center gap-2">
-                              <span className="size-2 rounded-[2px] bg-emerald-500" aria-hidden="true" />
-                              <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                                Status &amp; Arsip
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-2 gap-1.5">
-                              {(
-                                ['ACTIVE', 'WAITING', 'COMPLETED', 'ALL', 'ARCHIVED'] as const
-                              ).map((key) => {
-                                const isActive = statusFilter === key;
-                                return (
-                                  <button
-                                    key={key}
-                                    type="button"
-                                    onClick={() => setStatusFilter(key)}
-                                    className={`flex h-9 items-center justify-between gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
-                                      isActive
-                                        ? key === 'ARCHIVED'
-                                          ? 'border-zinc-700 bg-zinc-700 text-white dark:border-zinc-300 dark:bg-zinc-200 dark:text-zinc-950'
-                                          : 'border-primary bg-primary text-primary-foreground'
-                                        : 'border-border bg-background text-foreground hover:bg-muted'
-                                    }`}
-                                  >
-                                    <span className="flex items-center gap-1.5 truncate">
-                                      {key === 'ARCHIVED' && <Archive className="size-3 shrink-0" />}
-                                      {STATUS_LABELS[key]}
-                                    </span>
-                                    <span
-                                      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                                        isActive
-                                          ? 'bg-black/15 text-current dark:bg-white/20'
-                                          : 'bg-muted text-muted-foreground'
-                                      }`}
-                                    >
-                                      {statusCounts[key]}
-                                      {isActive && <Check className="size-2.5" />}
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          <div className="h-px bg-border/70" />
-
-                          {/* Reuse exact CategoryFilterContent from /programs */}
-                          <CategoryFilterContent
-                            selectedCategory={selectedCategory}
-                            selectedMode={selectedMode}
-                            onToggleCategory={(cat) =>
-                              setSelectedCategory((prev) => (prev === cat ? null : cat))
-                            }
-                            onToggleMode={(mode) =>
-                              setSelectedMode((prev) => (prev === mode ? null : mode))
-                            }
-                            compact
-                          />
-                        </div>
-                      )}
-
-                      {openPanel === 'C' && (
-                        <TagFilterContent
-                          tags={combinedTags}
-                          selectedTag={selectedTag}
-                          onSelectTag={(code) => {
-                            setSelectedTag(code);
-                            setOpenPanel(null);
-                          }}
-                          compact
-                        />
-                      )}
-                    </div>
-
-                    {/* Footer */}
-                    <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/20 px-4 py-2.5">
-                      <span className="text-xs text-muted-foreground tabular-nums">
-                        <strong className="font-semibold text-foreground">
-                          {filteredAndSorted.length}
-                        </strong>{' '}
-                        program cocok
-                      </span>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1">
                         {((openPanel === 'A' && searchActive) ||
                           (openPanel === 'B' && categoryPanelActiveCount > 0) ||
                           (openPanel === 'C' && tagActiveCount > 0)) && (
-                          <Button
+                          <button
                             type="button"
-                            variant="ghost"
-                            size="sm"
                             onClick={() => {
                               if (openPanel === 'A') setSearch('');
                               else if (openPanel === 'B') {
@@ -1453,37 +1522,149 @@ export default function WorkspacePage() {
                                 setSelectedTag(null);
                               }
                             }}
-                            className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                            className="rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
                           >
                             Reset
-                          </Button>
+                          </button>
                         )}
-                        <Button
+                        <button
                           type="button"
-                          size="sm"
                           onClick={() => setOpenPanel(null)}
-                          className="h-8 rounded-lg px-3 text-xs"
+                          aria-label="Tutup panel"
+                          className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
                         >
-                          {openPanel === 'A' ? 'Lihat hasil' : 'Terapkan'}
-                        </Button>
+                          <X className="size-4" />
+                        </button>
                       </div>
                     </div>
+
+                    {/* Panel Body */}
+                    {openPanel === 'A' && (
+                      <div className="space-y-3">
+                        <div className="relative">
+                          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                          <Input
+                            ref={searchInputRef}
+                            value={search}
+                            onChange={(e) => setSearch(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') setOpenPanel(null);
+                            }}
+                            placeholder="Ketik nama program, batch, atau tag..."
+                            className="min-h-11 bg-background pl-9 pr-9 text-sm"
+                          />
+                          {search && (
+                            <button
+                              type="button"
+                              onClick={() => setSearch('')}
+                              aria-label="Hapus kata kunci"
+                              className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                            >
+                              <X className="size-4" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between text-xs text-muted-foreground">
+                          <span className="tabular-nums">{filteredAndSorted.length} program cocok</span>
+                          <button
+                            type="button"
+                            onClick={() => setOpenPanel(null)}
+                            className="font-medium text-foreground underline underline-offset-2"
+                          >
+                            Lihat hasil
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {openPanel === 'B' && (
+                      <div className="space-y-4">
+                        {/* Status & Arsip */}
+                        <div>
+                          <div className="mb-2 flex items-center gap-2">
+                            <span className="size-2 rounded-[2px] bg-chart-3" aria-hidden="true" />
+                            <span className="text-xs font-semibold text-chart-3">
+                              Status &amp; Arsip
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {(
+                              ['ACTIVE', 'WAITING', 'COMPLETED', 'ALL', 'ARCHIVED'] as const
+                            ).map((key) => {
+                              const isActive = statusFilter === key;
+                              return (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  onClick={() => setStatusFilter(key)}
+                                  className={`flex h-9 items-center justify-between gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                                    isActive
+                                      ? 'border-chart-2 bg-chart-2 text-primary-foreground'
+                                      : 'border-border bg-background text-foreground hover:bg-muted'
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-1.5 truncate">
+                                    {key === 'ARCHIVED' && <Archive className="size-3 shrink-0" />}
+                                    {STATUS_LABELS[key]}
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                      isActive
+                                        ? 'bg-primary-foreground/20 text-primary-foreground'
+                                        : 'bg-muted text-muted-foreground'
+                                    }`}
+                                  >
+                                    {statusCounts[key]}
+                                    {isActive && <Check className="size-2.5" />}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="h-px bg-border" />
+
+                        <CategoryFilterContent
+                          selectedCategory={selectedCategory}
+                          selectedMode={selectedMode}
+                          onToggleCategory={(cat) =>
+                            setSelectedCategory((prev) => (prev === cat ? null : cat))
+                          }
+                          onToggleMode={(mode) =>
+                            setSelectedMode((prev) => (prev === mode ? null : mode))
+                          }
+                        />
+                      </div>
+                    )}
+
+                    {openPanel === 'C' && (
+                      <TagFilterContent
+                        tags={combinedTags}
+                        selectedTag={selectedTag}
+                        onSelectTag={(code) => {
+                          setSelectedTag(code);
+                          setOpenPanel(null);
+                        }}
+                      />
+                    )}
                   </motion.div>
                 )}
               </AnimatePresence>
 
-              {/* Vertical Trigger Dock */}
-              <div className="flex flex-col items-stretch gap-1 rounded-2xl border border-border/90 bg-card/95 p-1.5 shadow-lg backdrop-blur-md">
+              {/* Separate vertical icon trigger stack matching /programs & /store */}
+              <div className="flex flex-col items-start gap-2">
+                {/* Panel A: Search */}
                 <button
                   type="button"
                   onClick={() => setOpenPanel((prev) => (prev === 'A' ? null : 'A'))}
                   aria-expanded={openPanel === 'A'}
                   aria-label="Cari program"
                   title="Cari program"
-                  className={`group relative flex h-10 min-w-10 items-center justify-center rounded-xl px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  className={`group relative flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     openPanel === 'A' || searchActive
-                      ? 'bg-primary text-primary-foreground shadow-sm'
-                      : 'text-foreground hover:bg-muted'
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border bg-card/95 text-foreground hover:bg-card'
                   }`}
                 >
                   {openPanel === 'A' ? (
@@ -1494,64 +1675,68 @@ export default function WorkspacePage() {
                   <span
                     className={`overflow-hidden whitespace-nowrap transition-all duration-200 ${
                       openPanel === 'A'
-                        ? 'ml-2 max-w-[72px] opacity-100'
-                        : 'ml-0 max-w-0 opacity-0 md:group-hover:ml-2 md:group-hover:max-w-[72px] md:group-hover:opacity-100'
+                        ? 'ml-2 max-w-[90px] opacity-100'
+                        : 'ml-0 max-w-0 opacity-0 md:group-hover:ml-2 md:group-hover:max-w-[90px] md:group-hover:opacity-100'
                     }`}
                   >
                     Cari
                   </span>
-                  {searchActive && openPanel !== 'A' && (
-                    <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-emerald-400 ring-2 ring-primary" />
+                  {searchActive && (
+                    <span
+                      className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-card bg-chart-3"
+                      aria-label="Pencarian aktif"
+                    />
                   )}
                 </button>
 
-                <div className="mx-2 h-px bg-border/70" aria-hidden="true" />
-
+                {/* Panel B: Status, Arsip & Kategori */}
                 <button
                   type="button"
                   onClick={() => setOpenPanel((prev) => (prev === 'B' ? null : 'B'))}
                   aria-expanded={openPanel === 'B'}
                   aria-label="Filter status, arsip, dan kategori"
                   title="Status, Arsip & Kategori"
-                  className={`group relative flex h-10 min-w-10 items-center justify-center rounded-xl px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  className={`group relative flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     openPanel === 'B' || categoryPanelActiveCount > 0
-                      ? 'bg-indigo-600 text-white shadow-sm dark:bg-indigo-500'
-                      : 'text-foreground hover:bg-muted'
+                      ? 'border-chart-2 bg-chart-2 text-primary-foreground'
+                      : 'border-border bg-card/95 text-foreground hover:bg-card'
                   }`}
                 >
                   {openPanel === 'B' ? (
                     <X className="size-4 shrink-0" />
                   ) : (
-                    <SlidersHorizontal className="size-4 shrink-0" />
+                    <Layers className="size-4 shrink-0" />
                   )}
                   <span
                     className={`overflow-hidden whitespace-nowrap transition-all duration-200 ${
                       openPanel === 'B'
-                        ? 'ml-2 max-w-[72px] opacity-100'
-                        : 'ml-0 max-w-0 opacity-0 md:group-hover:ml-2 md:group-hover:max-w-[72px] md:group-hover:opacity-100'
+                        ? 'ml-2 max-w-[90px] opacity-100'
+                        : 'ml-0 max-w-0 opacity-0 md:group-hover:ml-2 md:group-hover:max-w-[90px] md:group-hover:opacity-100'
                     }`}
                   >
                     Kategori
                   </span>
-                  {categoryPanelActiveCount > 0 && openPanel !== 'B' && (
-                    <span className="absolute right-1 top-1 inline-flex size-4 items-center justify-center rounded-full bg-white text-[9px] font-bold text-indigo-700 tabular-nums shadow-sm dark:bg-zinc-950 dark:text-indigo-300">
+                  {categoryPanelActiveCount > 0 && (
+                    <span
+                      className="absolute -right-1 -top-1 inline-flex size-[18px] items-center justify-center rounded-full border-2 border-card bg-foreground text-[10px] font-bold text-background tabular-nums"
+                      aria-label={`${categoryPanelActiveCount} filter aktif`}
+                    >
                       {categoryPanelActiveCount}
                     </span>
                   )}
                 </button>
 
-                <div className="mx-2 h-px bg-border/70" aria-hidden="true" />
-
+                {/* Panel C: Tag Database */}
                 <button
                   type="button"
                   onClick={() => setOpenPanel((prev) => (prev === 'C' ? null : 'C'))}
                   aria-expanded={openPanel === 'C'}
                   aria-label="Filter tag"
                   title="Filter tag per kelompok"
-                  className={`group relative flex h-10 min-w-10 items-center justify-center rounded-xl px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  className={`group relative flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     openPanel === 'C' || tagActiveCount > 0
-                      ? 'bg-amber-600 text-white shadow-sm dark:bg-amber-500 dark:text-zinc-950'
-                      : 'text-foreground hover:bg-muted'
+                      ? 'border-chart-4 bg-chart-4 text-primary-foreground'
+                      : 'border-border bg-card/95 text-foreground hover:bg-card'
                   }`}
                 >
                   {openPanel === 'C' ? (
@@ -1562,14 +1747,17 @@ export default function WorkspacePage() {
                   <span
                     className={`overflow-hidden whitespace-nowrap transition-all duration-200 ${
                       openPanel === 'C'
-                        ? 'ml-2 max-w-[72px] opacity-100'
-                        : 'ml-0 max-w-0 opacity-0 md:group-hover:ml-2 md:group-hover:max-w-[72px] md:group-hover:opacity-100'
+                        ? 'ml-2 max-w-[90px] opacity-100'
+                        : 'ml-0 max-w-0 opacity-0 md:group-hover:ml-2 md:group-hover:max-w-[90px] md:group-hover:opacity-100'
                     }`}
                   >
                     Tag
                   </span>
-                  {tagActiveCount > 0 && openPanel !== 'C' && (
-                    <span className="absolute right-1 top-1 inline-flex size-4 items-center justify-center rounded-full bg-white text-[9px] font-bold text-amber-800 tabular-nums shadow-sm dark:bg-zinc-950 dark:text-amber-400">
+                  {tagActiveCount > 0 && (
+                    <span
+                      className="absolute -right-1 -top-1 inline-flex size-[18px] items-center justify-center rounded-full border-2 border-card bg-foreground text-[10px] font-bold text-background tabular-nums"
+                      aria-label={`${tagActiveCount} tag aktif`}
+                    >
                       {tagActiveCount}
                     </span>
                   )}

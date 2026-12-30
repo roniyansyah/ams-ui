@@ -7,6 +7,7 @@ import {
   Layers,
   RotateCcw,
   Search,
+  Sparkles,
   Tag,
   X,
 } from 'lucide-react';
@@ -14,7 +15,9 @@ import { AnimatePresence, motion } from 'framer-motion';
 import ProgramCard from '@/components/programs/ProgramCard';
 import { ProgramCardSkeleton } from '@/components/programs/ProgramCardSkeleton';
 import {
+  CATEGORY_OPTIONS,
   CategoryFilterContent,
+  MODE_OPTIONS,
   TagFilterContent,
   getGroupTone,
 } from '@/components/programs/ProgramFilterGroups';
@@ -209,24 +212,94 @@ export default function ProgramsPage() {
     : getGroupTone('Tag Lainnya');
 
   return (
-    <main className="mx-auto w-full max-w-7xl px-4 pb-44 pt-8 sm:px-6 md:pb-24 md:pt-12 lg:px-8">
-      {/* Header */}
-      <header className="mx-auto max-w-3xl text-center">
-        <p className="mb-2 text-xs font-medium tracking-wide text-muted-foreground">
-          Katalog Program Arkanin
-        </p>
-        <h1 className="text-balance text-3xl font-semibold tracking-tight text-foreground sm:text-4xl lg:text-5xl">
-          Temukan Program yang tepat
-        </h1>
-        <p className="mt-3 text-sm leading-relaxed text-muted-foreground sm:mt-4 sm:text-base">
-          Pilih Program modular berdasarkan fokus belajar Anda. Akses yang diperoleh akan tampil otomatis di Workspace.
-        </p>
-      </header>
+    <div className="relative min-h-screen overflow-x-clip bg-gradient-to-b from-chart-2/12 via-background to-chart-4/10">
+      <div
+        className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-[420px] bg-gradient-to-br from-primary/12 via-chart-2/8 to-transparent"
+        aria-hidden="true"
+      />
+      <main className="mx-auto w-full max-w-7xl px-4 pb-44 pt-6 sm:px-6 md:pb-24 md:pt-8 lg:px-8">
+        {/* Clean Photo-Ready Header Card with Dynamic Color Palette accents */}
+        <header className="relative overflow-hidden rounded-3xl border border-primary/25 bg-gradient-to-br from-primary/10 via-card to-chart-2/10 p-6 shadow-sm sm:p-9 md:p-10">
+          <div className="h-1.5 w-full bg-gradient-to-r from-primary via-chart-2 to-chart-4 absolute inset-x-0 top-0" aria-hidden="true" />
+          <div className="relative z-10 flex flex-col justify-between gap-6 md:flex-row md:items-end">
+            <div className="max-w-2xl space-y-3">
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-primary/30 bg-primary/12 px-2.5 py-1 text-xs font-bold tracking-wide text-primary">
+                <Sparkles className="size-3.5" />
+                Katalog Program Arkanin
+              </span>
+              <h1 className="text-balance text-3xl font-bold tracking-tight text-foreground sm:text-4xl lg:text-5xl">
+                Temukan Program yang tepat
+              </h1>
+              <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
+                Pilih program modular berdasarkan fokus belajar Anda. Akses yang diperoleh akan tampil otomatis di Workspace.
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap gap-2.5 tabular-nums">
+              <div className="rounded-2xl border border-chart-2/30 bg-chart-2/12 px-4 py-2.5">
+                <p className="text-[11px] font-semibold text-chart-2">Total Program</p>
+                <p className="text-xl font-bold text-foreground">{programs.length}</p>
+              </div>
+              <div className="rounded-2xl border border-chart-4/30 bg-chart-4/12 px-4 py-2.5">
+                <p className="text-[11px] font-semibold text-chart-4">Cocok Filter</p>
+                <p className="text-xl font-bold text-foreground">{filtered.length}</p>
+              </div>
+            </div>
+          </div>
+        </header>
+
+      {/* Quick 1-Tap Category & Mode Filter Strip */}
+      <div className="mt-6 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedCategory(null);
+            setSelectedMode(null);
+          }}
+          className={`shrink-0 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+            !selectedCategory && !selectedMode
+              ? 'border-primary bg-primary text-primary-foreground shadow-sm'
+              : 'border-border bg-card text-foreground hover:bg-muted'
+          }`}
+        >
+          Semua
+        </button>
+        {CATEGORY_OPTIONS.map((category) => {
+          const active = selectedCategory === category;
+          return (
+            <button
+              key={`quick-cat-${category}`}
+              type="button"
+              onClick={() => toggleCategory(category)}
+              className={`shrink-0 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                active ? typeTone.active : typeTone.idle
+              }`}
+            >
+              {category}
+            </button>
+          );
+        })}
+        <div className="mx-1 my-1 w-px shrink-0 bg-border" aria-hidden="true" />
+        {MODE_OPTIONS.map((mode) => {
+          const active = selectedMode === mode;
+          return (
+            <button
+              key={`quick-mode-${mode}`}
+              type="button"
+              onClick={() => toggleMode(mode)}
+              className={`shrink-0 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                active ? modeTone.active : modeTone.idle
+              }`}
+            >
+              {mode}
+            </button>
+          );
+        })}
+      </div>
 
       {/* Catalog Toolbar + Active Filter Summary Chips (cards start cleanly right below) */}
       <div
         ref={resultsRef}
-        className="mb-5 mt-8 flex flex-col gap-3 border-b border-border/70 pb-4 sm:flex-row sm:items-center sm:justify-between"
+        className="mb-5 mt-5 flex flex-col gap-3 border-b border-border/70 pb-4 sm:flex-row sm:items-center sm:justify-between"
       >
         <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
           <p className="text-muted-foreground tabular-nums">
@@ -465,7 +538,7 @@ export default function ProgramsPage() {
       <div
         ref={floatingDockRef}
         aria-label="Panel pencarian dan filter mengambang"
-        className="fixed bottom-[76px] left-3 z-40 md:bottom-6 md:left-6"
+        className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] left-3 z-40 md:bottom-6 md:left-6"
       >
         {/* Expanded Panel: opens ABOVE rail on mobile, BESIDE rail on desktop */}
         <AnimatePresence>
@@ -489,10 +562,10 @@ export default function ProgramsPage() {
                 <div className="flex items-center gap-2">
                   {openPanel === 'A' && <Search className="size-4 text-primary" />}
                   {openPanel === 'B' && (
-                    <Layers className="size-4 text-indigo-600 dark:text-indigo-400" />
+                    <Layers className="size-4 text-chart-2" />
                   )}
                   {openPanel === 'C' && (
-                    <Tag className="size-4 text-amber-600 dark:text-amber-400" />
+                    <Tag className="size-4 text-chart-4" />
                   )}
                   <span className="text-sm font-semibold text-foreground">
                     {openPanel === 'A'
@@ -627,7 +700,7 @@ export default function ProgramsPage() {
             </span>
             {searchActive && (
               <span
-                className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-card bg-emerald-500"
+                className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-card bg-chart-3"
                 aria-label="Pencarian aktif"
               />
             )}
@@ -642,7 +715,7 @@ export default function ProgramsPage() {
             title="Filter kategori & mode"
             className={`group relative flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               openPanel === 'B' || kategoriActiveCount > 0
-                ? 'border-indigo-600 bg-indigo-600 text-white dark:border-indigo-500 dark:bg-indigo-500'
+                ? 'border-chart-2 bg-chart-2 text-primary-foreground'
                 : 'border-border bg-card/95 text-foreground hover:bg-card'
             }`}
           >
@@ -662,7 +735,7 @@ export default function ProgramsPage() {
             </span>
             {kategoriActiveCount > 0 && (
               <span
-                className="absolute -right-1 -top-1 inline-flex size-[18px] items-center justify-center rounded-full border-2 border-card bg-indigo-700 text-[10px] font-bold text-white tabular-nums dark:bg-white dark:text-indigo-700"
+                className="absolute -right-1 -top-1 inline-flex size-[18px] items-center justify-center rounded-full border-2 border-card bg-foreground text-[10px] font-bold text-background tabular-nums"
                 aria-label={`${kategoriActiveCount} filter kategori aktif`}
               >
                 {kategoriActiveCount}
@@ -679,7 +752,7 @@ export default function ProgramsPage() {
             title="Filter tag per kelompok"
             className={`group relative flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               openPanel === 'C' || tagActiveCount > 0
-                ? 'border-amber-600 bg-amber-600 text-white dark:border-amber-500 dark:bg-amber-500 dark:text-zinc-950'
+                ? 'border-chart-4 bg-chart-4 text-primary-foreground'
                 : 'border-border bg-card/95 text-foreground hover:bg-card'
             }`}
           >
@@ -699,7 +772,7 @@ export default function ProgramsPage() {
             </span>
             {tagActiveCount > 0 && (
               <span
-                className="absolute -right-1 -top-1 inline-flex size-[18px] items-center justify-center rounded-full border-2 border-card bg-amber-800 text-[10px] font-bold text-white tabular-nums dark:bg-zinc-950 dark:text-amber-400"
+                className="absolute -right-1 -top-1 inline-flex size-[18px] items-center justify-center rounded-full border-2 border-card bg-foreground text-[10px] font-bold text-background tabular-nums"
                 aria-label={`${tagActiveCount} tag aktif`}
               >
                 {tagActiveCount}
@@ -709,5 +782,6 @@ export default function ProgramsPage() {
         </div>
       </div>
     </main>
+    </div>
   );
 }

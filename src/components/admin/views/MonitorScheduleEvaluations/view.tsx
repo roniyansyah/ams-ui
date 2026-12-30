@@ -24,6 +24,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { apiService } from '@/lib/api';
+import { alertActions } from '@/store/useAlertStore';
 
 interface AttendanceRecord {
   id: number;
@@ -164,7 +165,7 @@ export default function MonitorScheduleEvaluationsView() {
       setDocSession(null);
       await fetchEvaluations();
     } catch (err: any) {
-      alert(err?.response?.data?.message || err?.message || 'Gagal menyimpan dokumentasi.');
+      alertActions.error('Gagal menyimpan dokumentasi', err?.response?.data?.message || err?.message || 'Gagal menyimpan dokumentasi.');
     } finally {
       setIsSavingDoc(false);
     }
@@ -182,7 +183,7 @@ export default function MonitorScheduleEvaluationsView() {
       setOverrideSession(null);
       await fetchEvaluations();
     } catch (err: any) {
-      alert(err?.response?.data?.message || err?.message || 'Gagal memperbarui presensi.');
+      alertActions.error('Gagal memperbarui presensi', err?.response?.data?.message || err?.message || 'Gagal memperbarui presensi.');
     }
   };
 
@@ -205,7 +206,7 @@ export default function MonitorScheduleEvaluationsView() {
       setFeedbackSession(null);
       await fetchEvaluations();
     } catch (err: any) {
-      alert(err?.response?.data?.message || err?.message || 'Gagal menyimpan feedback 2 arah.');
+      alertActions.error('Gagal menyimpan feedback', err?.response?.data?.message || err?.message || 'Gagal menyimpan feedback 2 arah.');
     }
   };
 

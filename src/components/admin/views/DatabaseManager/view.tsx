@@ -18,6 +18,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { apiService } from '@/lib/api';
+import { alertActions } from '@/store/useAlertStore';
 
 interface TableStat {
   table_name: string;
@@ -69,10 +70,10 @@ export default function DatabaseManagerView() {
     setIsExecutingAction(action);
     try {
       const res = await apiService.databaseManager.executeAction(action);
-      alert(res?.message || 'Aksi pemeliharaan database berhasil dijalankan!');
+      alertActions.success('Pemeliharaan selesai', res?.message || 'Aksi pemeliharaan database berhasil dijalankan.');
       await fetchMetrics();
     } catch (err: any) {
-      alert(err.message || 'Gagal menjalankan aksi pemeliharaan database');
+      alertActions.error('Pemeliharaan gagal', err.message || 'Gagal menjalankan aksi pemeliharaan database');
     } finally {
       setIsExecutingAction(null);
     }

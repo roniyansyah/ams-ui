@@ -1,30 +1,30 @@
 'use client';
 
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { useRouter } from 'next/navigation';
-import Link from 'next/link';
-import { useAuthStore } from '@/store/useAuthStore';
-import { useEffect, useState } from 'react';
-import { AnimatedButton } from '@/components/ui/animated-button';
-import {
-  GlassCard,
-  GlassCardContent,
-  GlassCardDescription,
-  GlassCardHeader,
-  GlassCardTitle,
-} from '@/components/ui/glass-card';
+import { AlertCircle, Clock, LogIn } from 'lucide-react';
+import { AuthDivider, AuthShell } from '@/components/auth/AuthShell';
+import { PasswordInput } from '@/components/auth/PasswordInput';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ArrowLeft, Sparkles } from 'lucide-react';
 import { Spinner } from '@/components/ui/loaders';
-import { motion } from 'framer-motion';
-import { alertActions } from '@/store/useAlertStore';
 import { getErrorMessage } from '@/lib/get-error-message';
+import {
+  buildAuthHref,
+  getDefaultPostLoginPath,
+  getSafeRedirectPath,
+} from '@/lib/safe-redirect';
+import { alertActions } from '@/store/useAlertStore';
+import { useAuthStore } from '@/store/useAuthStore';
 
 const loginSchema = z.object({
-  email: z.string().email('Email tidak valid').min(1, 'Email wajib diisi'),
+  email: z.string().min(1, 'Email wajib diisi').email('Format email tidak valid'),
   password: z.string().min(8, 'Password minimal 8 karakter'),
 });
 
@@ -33,30 +33,31 @@ type LoginFormData = z.infer<typeof loginSchema>;
 export default function LoginPage() {
   const router = useRouter();
   const { login, isAuthenticated, isLoading, error, clearError, user } = useAuthStore();
+  const [redirectPath, setRedirectPath] = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('reason') === 'session_expired') {
-        useAuthStore.setState({ error: 'Sesi Anda telah berakhir. Silakan login kembali.' });
-        // Clear query parameters
-        router.replace('/auth/login');
-      }
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const safeRedirect = getSafeRedirectPath(params.get('redirect'));
+    if (safeRedirect) {
+      setRedirectPath(safeRedirect);
     }
-  }, [router]);
+
+    if (params.get('reason') === 'session_expired') {
+      setSessionExpired(true);
+      clearError();
+      const nextUrl = buildAuthHref('/auth/login', safeRedirect);
+      router.replace(nextUrl);
+    }
+  }, [clearError, router]);
 
   useEffect(() => {
-    if (isAuthenticated && user) {
-      // Check for admin roles (including specific admin roles)
-      const adminRoles = ['superadmin', 'admin', 'direktur', 'manajer_cabang', 'admin_keuangan', 'admin_cabang', 'admin_kemitraan', 'admin_operasional', 'admin_teknologi', 'admin_pemasaran'];
-
-      if (user.roles?.some(role => adminRoles.includes(role))) {
-        router.push('/admin');
-      } else {
-        router.push('/dashboard');
-      }
-    }
-  }, [isAuthenticated, user, router]);
+    if (!isAuthenticated || !user) return;
+    const target = redirectPath ?? getDefaultPostLoginPath(user.roles);
+    router.replace(target);
+  }, [isAuthenticated, user, redirectPath, router]);
 
   const {
     register,
@@ -67,28 +68,27 @@ export default function LoginPage() {
   });
 
   const onSubmit = async (data: LoginFormData) => {
+    setSessionExpired(false);
     clearError();
     try {
       await login(data);
-    } catch (err) {
-      // Error handled by store
+    } catch {
+      // Error surfaced via auth store inline banner
     }
   };
 
-  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
-
   const handleGoogleLogin = async () => {
     setIsGoogleLoading(true);
+    setSessionExpired(false);
     clearError();
     try {
       const response = await (await import('@/lib/api')).apiClient.auth.googleRedirect();
       if (response.success && response.data) {
         window.location.href = response.data;
-        // Keep loading state — we're navigating away
         return;
       }
       throw new Error('Gagal mendapatkan URL Google');
-    } catch (err: any) {
+    } catch (err) {
       setIsGoogleLoading(false);
       const message = getErrorMessage(err, 'Gagal menghubungi Google. Silakan coba lagi.');
       alertActions.error('Login Google gagal', message);
@@ -97,140 +97,140 @@ export default function LoginPage() {
 
   if (isAuthenticated) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background">
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-chart-2/10 via-background to-chart-4/8">
         <Spinner size="xl" />
       </div>
     );
   }
 
+  const registerHref = buildAuthHref('/auth/register', redirectPath);
+  const forgotHref = buildAuthHref('/auth/forgot-password', redirectPath);
+
   return (
-    <div className="relative flex min-h-screen items-center justify-center bg-background/95 py-10 sm:py-16">
-      {/* Simple, firm background pattern (optional, for texture) */}
-      <div className="absolute inset-0 bg-grid-white/[0.02] bg-[size:60px_60px]" />
-
-      <AnimatedButton asChild variant="ghost" className="absolute top-4 left-4 md:top-8 md:left-8 z-10">
-        <Link href="/">
-          <ArrowLeft className="mr-2 h-4 w-4" /> Kembali
-        </Link>
-      </AnimatedButton>
-
-      <GlassCard className="relative z-10 w-full max-w-md mx-4 border-border/50 bg-card/60 shadow-2xl backdrop-blur-xl">
-        <GlassCardHeader className="text-center space-y-2 pb-6">
-          <div className="flex justify-center mb-2">
-            <div className="p-3 rounded-2xl bg-primary/5 border border-primary/10">
-              <img src="/logo/arkanin-logo.png" alt="Arkanin" className="h-10 w-10 object-contain" />
-            </div>
-          </div>
-          <GlassCardTitle className="text-3xl font-bold tracking-tight">
-            Selamat Datang
-          </GlassCardTitle>
-          <GlassCardDescription className="text-muted-foreground">
-            Masuk ke akun Arkanin Anda
-          </GlassCardDescription>
-        </GlassCardHeader>
-        <GlassCardContent>
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-            {error && (
-              <motion.div
-                initial={{ opacity: 0, y: -10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-center text-sm font-medium text-destructive"
-              >
-                {error}
-              </motion.div>
-            )}
-            <div className="space-y-2">
-              <Label htmlFor="email" className="text-sm font-medium">Email</Label>
-              <Input
-                id="email"
-                type="email"
-                placeholder="nama@email.com"
-                className="bg-background/50 border-input hover:bg-background focus:bg-background transition-colors"
-                {...register('email')}
-              />
-              {errors.email && (
-                <p className="text-xs text-destructive font-medium">{errors.email.message}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="password" className="text-sm font-medium">Password</Label>
-                <Link
-                  href="/auth/forgot-password"
-                  className="text-xs font-medium text-primary hover:text-primary/80 transition-colors"
-                >
-                  Lupa password?
-                </Link>
-              </div>
-              <Input
-                id="password"
-                type="password"
-                className="bg-background/50 border-input hover:bg-background focus:bg-background transition-colors"
-                {...register('password')}
-              />
-              {errors.password && (
-                <p className="text-xs text-destructive font-medium">
-                  {errors.password.message}
-                </p>
-              )}
-            </div>
-            <AnimatedButton
-              type="submit"
-              className="w-full mt-2"
-              disabled={isLoading}
-              whileHover={{ scale: 1.01 }}
-              whileTap={{ scale: 0.99 }}
-            >
-              {isLoading ? (
-                <>
-                  <Spinner size="sm" variant="white" className="mr-2" />
-                  Memproses...
-                </>
-              ) : (
-                'Masuk'
-              )}
-            </AnimatedButton>
-          </form>
-
-          <div className="relative my-8">
-            <div className="absolute inset-0 flex items-center">
-              <span className="w-full border-t border-border" />
-            </div>
-            <div className="relative flex justify-center text-xs uppercase">
-              <span className="bg-card px-2 text-muted-foreground font-medium">Atau lanjutkan dengan</span>
-            </div>
-          </div>
-
-          <AnimatedButton
-            type="button"
-            variant="outline"
-            className="w-full h-11 bg-background/50 hover:bg-background border-border"
-            onClick={handleGoogleLogin}
-            disabled={isGoogleLoading || isLoading}
-            whileHover={{ scale: 1.01 }}
-            whileTap={{ scale: 0.99 }}
+    <AuthShell
+      variant="login"
+      backHref={redirectPath ?? '/'}
+      backLabel={redirectPath ? 'Kembali' : 'Beranda'}
+      badgeText="Masuk Akun"
+      title="Selamat Datang Kembali"
+      description="Masuk menggunakan akun Arkanin Anda untuk melanjutkan belajar."
+      icon={<LogIn className="size-5" />}
+      footer={
+        <p className="text-sm text-muted-foreground">
+          Belum punya akun?{' '}
+          <Link
+            href={registerHref}
+            className="font-semibold text-primary underline-offset-4 hover:underline"
           >
-            {isGoogleLoading ? (
-              <>
-                <Spinner size="sm" className="mr-2" />
-                Menghubungi Google...
-              </>
-            ) : (
-              <>
-                <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" className="mr-2 h-5 w-5" alt="Google" />
-                Masuk dengan Google
-              </>
-            )}
-          </AnimatedButton>
+            Daftar sekarang
+          </Link>
+        </p>
+      }
+    >
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+        {sessionExpired && !error && (
+          <Alert variant="info">
+            <Clock className="size-4" />
+            <AlertTitle>Sesi Telah Berakhir</AlertTitle>
+            <AlertDescription>
+              Demi keamanan akun, silakan masuk kembali untuk melanjutkan aktivitas Anda.
+            </AlertDescription>
+          </Alert>
+        )}
 
-          <div className="mt-8 text-center text-sm text-muted-foreground">
-            Belum punya akun?{' '}
-            <Link href="/auth/register" className="font-semibold text-primary hover:underline underline-offset-4 transition-all">
-              Daftar sekarang
+        {error && (
+          <Alert variant="destructive">
+            <AlertCircle className="size-4" />
+            <AlertTitle>Gagal Masuk</AlertTitle>
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+
+        <div className="space-y-2">
+          <Label htmlFor="login-email" className="text-sm font-semibold text-foreground">
+            Email
+          </Label>
+          <Input
+            id="login-email"
+            type="email"
+            inputMode="email"
+            autoComplete="email"
+            autoFocus
+            placeholder="nama@email.com"
+            className="min-h-11 rounded-xl border-border bg-background text-sm text-foreground shadow-sm placeholder:text-muted-foreground/70 focus-visible:border-primary focus-visible:ring-primary/30"
+            aria-invalid={Boolean(errors.email)}
+            {...register('email')}
+          />
+          {errors.email && (
+            <p className="text-xs font-medium text-destructive">{errors.email.message}</p>
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="login-password" className="text-sm font-semibold text-foreground">
+              Password
+            </Label>
+            <Link
+              href={forgotHref}
+              className="text-xs font-semibold text-primary underline-offset-4 transition-colors hover:underline"
+            >
+              Lupa password?
             </Link>
           </div>
-        </GlassCardContent>
-      </GlassCard>
-    </div>
+          <PasswordInput
+            id="login-password"
+            autoComplete="current-password"
+            placeholder="Masukkan password Anda"
+            aria-invalid={Boolean(errors.password)}
+            {...register('password')}
+          />
+          {errors.password && (
+            <p className="text-xs font-medium text-destructive">{errors.password.message}</p>
+          )}
+        </div>
+
+        <Button
+          type="submit"
+          disabled={isLoading || isGoogleLoading}
+          className="mt-2 min-h-11 w-full rounded-xl bg-primary font-semibold text-primary-foreground shadow-sm hover:bg-primary/90"
+        >
+          {isLoading ? (
+            <>
+              <Spinner size="sm" variant="white" className="mr-2" />
+              Memproses…
+            </>
+          ) : (
+            'Masuk'
+          )}
+        </Button>
+      </form>
+
+      <AuthDivider label="Atau lanjutkan dengan" />
+
+      <Button
+        type="button"
+        variant="outline"
+        onClick={handleGoogleLogin}
+        disabled={isGoogleLoading || isLoading}
+        className="min-h-11 w-full rounded-xl border-border bg-background font-semibold text-foreground shadow-sm hover:border-primary/40 hover:bg-primary/8"
+      >
+        {isGoogleLoading ? (
+          <>
+            <Spinner size="sm" className="mr-2" />
+            Menghubungi Google…
+          </>
+        ) : (
+          <>
+            <img
+              src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg"
+              className="mr-2 size-5"
+              alt="Google"
+            />
+            Masuk dengan Google
+          </>
+        )}
+      </Button>
+    </AuthShell>
   );
 }

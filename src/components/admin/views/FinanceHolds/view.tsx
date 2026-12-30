@@ -27,6 +27,7 @@ import {
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { apiService } from '@/lib/api';
+import { alertActions } from '@/store/useAlertStore';
 
 interface WalletHoldItem {
   id: number;
@@ -101,9 +102,9 @@ export default function FinanceHoldsView() {
       setReason('');
       setReleaseCondition('');
       await fetchHolds();
-      alert('Penahanan saldo berhasil dieksekusi!');
+      alertActions.success('Saldo ditahan', 'Penahanan saldo berhasil dieksekusi.');
     } catch (err: any) {
-      alert(err.message || 'Gagal menahan saldo pengguna');
+      alertActions.error('Gagal menahan saldo', err.message || 'Gagal menahan saldo pengguna');
     } finally {
       setIsSubmittingCreate(false);
     }
@@ -114,9 +115,9 @@ export default function FinanceHoldsView() {
     try {
       await apiService.walletHolds.release(id);
       await fetchHolds();
-      alert('Saldo berhasil dilepas kembali ke pengguna!');
+      alertActions.success('Saldo dilepas', 'Saldo berhasil dilepas kembali ke pengguna.');
     } catch (err: any) {
-      alert(err.message || 'Gagal melepas saldo');
+      alertActions.error('Gagal melepas saldo', err.message || 'Gagal melepas saldo');
     }
   };
 
@@ -125,9 +126,9 @@ export default function FinanceHoldsView() {
     try {
       await apiService.walletHolds.forfeit(id);
       await fetchHolds();
-      alert('Saldo tertahan berhasil dipotong permanen!');
+      alertActions.success('Saldo dipotong', 'Saldo tertahan berhasil dipotong permanen.');
     } catch (err: any) {
-      alert(err.message || 'Gagal memotong saldo');
+      alertActions.error('Gagal memotong saldo', err.message || 'Gagal memotong saldo');
     }
   };
 

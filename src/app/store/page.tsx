@@ -248,36 +248,80 @@ export default function StorePage() {
   }, [validMinPoints, validMaxPoints]);
 
   return (
-    <main className="mx-auto w-full max-w-7xl px-4 pb-44 pt-6 sm:px-6 md:pb-24 md:pt-8 lg:px-8">
-      {/* Gradient Hero Banner — Pure Store Catalog (no points balance or order history buttons) */}
-      <header className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-amber-600 via-zinc-900 to-indigo-950 p-7 text-white shadow-xl sm:p-10 md:p-12">
-        <div
-          className="pointer-events-none absolute -right-20 -top-20 size-72 rounded-full bg-amber-400/20 blur-3xl"
-          aria-hidden="true"
-        />
-        <div
-          className="pointer-events-none absolute -bottom-24 -left-16 size-72 rounded-full bg-indigo-500/25 blur-3xl"
-          aria-hidden="true"
-        />
+    <div className="relative min-h-screen overflow-x-clip bg-gradient-to-b from-chart-4/12 via-background to-chart-2/10">
+      <div
+        className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-[420px] bg-gradient-to-br from-chart-4/10 via-primary/8 to-transparent"
+        aria-hidden="true"
+      />
+      <main className="mx-auto w-full max-w-7xl px-4 pb-44 pt-6 sm:px-6 md:pb-24 md:pt-8 lg:px-8">
+        {/* Clean Photo-Ready Header Card with Dynamic Color Palette accents */}
+        <header className="relative overflow-hidden rounded-3xl border border-chart-4/30 bg-gradient-to-br from-chart-4/10 via-card to-chart-2/10 p-6 shadow-sm sm:p-9 md:p-10">
+          <div className="h-1.5 w-full bg-gradient-to-r from-chart-4 via-primary to-chart-2 absolute inset-x-0 top-0" aria-hidden="true" />
+          <div className="relative z-10 flex flex-col justify-between gap-6 md:flex-row md:items-end">
+            <div className="max-w-2xl space-y-3">
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-chart-4/35 bg-chart-4/15 px-2.5 py-1 text-xs font-bold tracking-wide text-chart-4">
+                <Sparkles className="size-3.5" />
+                Katalog Store Arkanin
+              </span>
+              <h1 className="text-balance text-3xl font-bold tracking-tight text-foreground sm:text-4xl lg:text-5xl">
+                Produk Fisik &amp; Reward
+              </h1>
+              <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
+                Jelajahi buku fisik, modul cetak, dan merchandise resmi Arkanin. Tukar dengan poin belajar Anda atau lanjutkan pembayaran tunai langsung saat checkout.
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap gap-2.5 tabular-nums">
+              <div className="rounded-2xl border border-chart-4/30 bg-chart-4/12 px-4 py-2.5">
+                <p className="text-[11px] font-semibold text-chart-4">Total Produk</p>
+                <p className="text-xl font-bold text-foreground">{products.length}</p>
+              </div>
+              <div className="rounded-2xl border border-chart-2/30 bg-chart-2/12 px-4 py-2.5">
+                <p className="text-[11px] font-semibold text-chart-2">Cocok Filter</p>
+                <p className="text-xl font-bold text-foreground">{filteredAndSorted.length}</p>
+              </div>
+            </div>
+          </div>
+        </header>
 
-        <div className="relative z-10 max-w-2xl space-y-3">
-          <p className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-amber-300">
-            <Sparkles className="size-3.5" />
-            Katalog Store Arkanin
-          </p>
-          <h1 className="text-balance text-3xl font-bold tracking-tight sm:text-4xl lg:text-5xl">
-            Produk Fisik &amp; Reward
-          </h1>
-          <p className="text-sm leading-relaxed text-zinc-200 sm:text-base">
-            Jelajahi buku fisik, modul cetak, dan merchandise resmi Arkanin. Tukar dengan poin belajar Anda atau lanjutkan pembayaran tunai langsung saat checkout.
-          </p>
-        </div>
-      </header>
+      {/* Quick 1-Tap Category Filter Strip */}
+      <div className="mt-6 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <button
+          type="button"
+          onClick={() => setSelectedCategory(null)}
+          className={`shrink-0 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+            selectedCategory === null
+              ? 'border-primary bg-primary text-primary-foreground shadow-sm'
+              : 'border-border bg-card text-foreground hover:bg-muted'
+          }`}
+        >
+          Semua Produk
+        </button>
+        {STORE_CATEGORIES.map((cat) => {
+          const Icon = cat.icon;
+          const active = selectedCategory === cat.id;
+          const meta = getStoreCategoryMeta(cat.id);
+          return (
+            <button
+              key={`quick-store-${cat.id}`}
+              type="button"
+              onClick={() =>
+                setSelectedCategory((prev) => (prev === cat.id ? null : cat.id))
+              }
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                active ? `${meta.button} shadow-sm` : `${meta.badge} hover:opacity-85`
+              }`}
+            >
+              <Icon className="size-3.5" />
+              {cat.label}
+            </button>
+          );
+        })}
+      </div>
 
       {/* Catalog Toolbar + Active Filter Summary Chips + ViewToggle */}
       <div
         ref={resultsRef}
-        className="mb-5 mt-8 flex flex-col gap-3 border-b border-border/70 pb-4 sm:flex-row sm:items-center sm:justify-between"
+        className="mb-5 mt-5 flex flex-col gap-3 border-b border-border/70 pb-4 sm:flex-row sm:items-center sm:justify-between"
       >
         <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
           <p className="text-muted-foreground tabular-nums">
@@ -300,9 +344,9 @@ export default function StorePage() {
             <button
               type="button"
               onClick={() => setSelectedCategory(null)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 text-xs font-medium text-indigo-800 transition-colors hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-300"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-chart-2/35 bg-chart-2/10 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-chart-2/15"
             >
-              <span className="size-1.5 rounded-[1px] bg-indigo-500" aria-hidden="true" />
+              <span className="size-1.5 rounded-[1px] bg-chart-2" aria-hidden="true" />
               <span>{activeCategoryLabel}</span>
               <X className="size-3 opacity-70" />
             </button>
@@ -312,9 +356,9 @@ export default function StorePage() {
             <button
               type="button"
               onClick={() => setSortBy('default')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-300"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-chart-4/35 bg-chart-4/10 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-chart-4/15"
             >
-              <ArrowUpDown className="size-3" />
+              <ArrowUpDown className="size-3 text-chart-4" />
               <span>{activeSortLabel}</span>
               <X className="size-3 opacity-70" />
             </button>
@@ -327,9 +371,9 @@ export default function StorePage() {
                 setMinPointsInput('');
                 setMaxPointsInput('');
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-300"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-chart-4/35 bg-chart-4/10 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-chart-4/15"
             >
-              <Coins className="size-3" />
+              <Coins className="size-3 text-chart-4" />
               <span>{activePointRangeLabel}</span>
               <X className="size-3 opacity-70" />
             </button>
@@ -519,7 +563,7 @@ export default function StorePage() {
       <div
         ref={floatingDockRef}
         aria-label="Panel pencarian dan filter store mengambang"
-        className="fixed bottom-[76px] left-3 z-40 md:bottom-6 md:left-6"
+        className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] left-3 z-40 md:bottom-6 md:left-6"
       >
         <AnimatePresence>
           {openPanel && (
@@ -537,7 +581,7 @@ export default function StorePage() {
                   {openPanel === 'A' ? (
                     <Search className="size-4 text-primary" />
                   ) : (
-                    <Layers className="size-4 text-indigo-600 dark:text-indigo-400" />
+                    <Layers className="size-4 text-chart-2" />
                   )}
                   <span className="text-sm font-semibold text-foreground">
                     {openPanel === 'A' ? 'Cari Produk Store' : 'Kategori & Filter Poin'}
@@ -629,7 +673,7 @@ export default function StorePage() {
                             }
                             className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
                               isActive
-                                ? 'border-indigo-600 bg-indigo-600 text-white dark:border-indigo-500 dark:bg-indigo-500'
+                                ? 'border-chart-2 bg-chart-2 text-primary-foreground'
                                 : 'border-border bg-background text-foreground hover:bg-muted'
                             }`}
                           >
@@ -657,7 +701,7 @@ export default function StorePage() {
                             onClick={() => setSortBy(opt.id)}
                             className={`inline-flex min-h-9 items-center rounded-lg border px-3 text-xs font-medium transition-colors ${
                               isActive
-                                ? 'border-amber-600 bg-amber-600 text-white dark:border-amber-500 dark:bg-amber-500'
+                                ? 'border-chart-4 bg-chart-4 text-primary-foreground'
                                 : 'border-border bg-background text-foreground hover:bg-muted'
                             }`}
                           >
@@ -693,7 +737,7 @@ export default function StorePage() {
                             }}
                             className={`inline-flex min-h-8 items-center rounded-lg border px-2.5 text-xs font-medium tabular-nums transition-colors ${
                               isActive
-                                ? 'border-amber-600 bg-amber-600 text-white dark:border-amber-500 dark:bg-amber-500'
+                                ? 'border-chart-4 bg-chart-4 text-primary-foreground'
                                 : 'border-border bg-background text-foreground hover:bg-muted'
                             }`}
                           >
@@ -778,7 +822,7 @@ export default function StorePage() {
             </span>
             {searchActive && (
               <span
-                className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-card bg-emerald-500"
+                className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-card bg-chart-3"
                 aria-label="Pencarian aktif"
               />
             )}
@@ -792,7 +836,7 @@ export default function StorePage() {
             title="Kategori & Filter Poin"
             className={`group relative flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-xs font-medium shadow-md backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               openPanel === 'B' || filterActiveCount > 0
-                ? 'border-indigo-600 bg-indigo-600 text-white dark:border-indigo-500 dark:bg-indigo-500'
+                ? 'border-chart-2 bg-chart-2 text-primary-foreground'
                 : 'border-border bg-card/95 text-foreground hover:bg-card'
             }`}
           >
@@ -812,7 +856,7 @@ export default function StorePage() {
             </span>
             {filterActiveCount > 0 && (
               <span
-                className="absolute -right-1 -top-1 inline-flex size-[18px] items-center justify-center rounded-full border-2 border-card bg-indigo-700 text-[10px] font-bold text-white tabular-nums dark:bg-white dark:text-indigo-700"
+                className="absolute -right-1 -top-1 inline-flex size-[18px] items-center justify-center rounded-full border-2 border-card bg-foreground text-[10px] font-bold text-background tabular-nums"
                 aria-label={`${filterActiveCount} filter aktif`}
               >
                 {filterActiveCount}
@@ -822,5 +866,6 @@ export default function StorePage() {
         </div>
       </div>
     </main>
+    </div>
   );
 }

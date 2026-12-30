@@ -179,7 +179,7 @@ function getSessionStatusMeta(session: ScheduleCalendarSession): {
       label: 'Dibatalkan',
       isCancelled: true,
       isPast: false,
-      textClass: 'text-rose-600 dark:text-rose-400',
+      textClass: 'text-destructive',
     };
   }
   if (isCompleted) {
@@ -187,7 +187,7 @@ function getSessionStatusMeta(session: ScheduleCalendarSession): {
       label: 'Selesai',
       isCancelled: false,
       isPast: true,
-      textClass: 'text-emerald-600 dark:text-emerald-400',
+      textClass: 'text-chart-3',
     };
   }
   if (isPast) {
@@ -596,7 +596,7 @@ export function ScheduleCalendarView({
         title={`${formatTime(session.starts_at)} · ${session.title} (${statusMeta.label})`}
         className={`flex w-full items-center gap-1.5 overflow-hidden rounded-md px-1.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
           statusMeta.isCancelled
-            ? 'border border-dashed border-rose-400/70 bg-rose-500/8 text-rose-700 hover:bg-rose-500/15 dark:text-rose-300'
+            ? 'border border-dashed border-destructive/60 bg-destructive/10 text-destructive hover:bg-destructive/15'
             : statusMeta.isPast
               ? 'bg-muted/75 text-muted-foreground hover:bg-muted'
               : 'bg-muted/60 text-foreground hover:bg-accent'
@@ -627,9 +627,9 @@ export function ScheduleCalendarView({
           )}
         </span>
         {statusMeta.isCancelled ? (
-          <Ban className="size-3 shrink-0 text-rose-500" />
+          <Ban className="size-3 shrink-0 text-destructive" />
         ) : statusMeta.isPast ? (
-          <CheckCircle2 className="size-3 shrink-0 text-emerald-600/80 dark:text-emerald-400/80" />
+          <CheckCircle2 className="size-3 shrink-0 text-chart-3" />
         ) : null}
       </button>
     );
@@ -646,15 +646,13 @@ export function ScheduleCalendarView({
         onClick={() => openDateDetail(dt, session.id)}
         className={`flex w-full items-stretch gap-3 rounded-xl border p-3.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
           statusMeta.isCancelled
-            ? 'border-dashed border-rose-300 bg-rose-500/5 dark:border-rose-900/70'
+            ? 'border-dashed border-destructive/50 bg-destructive/10'
             : 'border-border bg-card'
         } ${statusMeta.isPast ? 'opacity-75' : ''}`}
       >
         <div
-          className="w-1 shrink-0 rounded-full"
-          style={{
-            backgroundColor: statusMeta.isCancelled ? '#e11d48' : color,
-          }}
+          className={`w-1 shrink-0 rounded-full ${statusMeta.isCancelled ? 'bg-destructive' : ''}`}
+          style={statusMeta.isCancelled ? undefined : { backgroundColor: color }}
         />
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -742,12 +740,14 @@ export function ScheduleCalendarView({
                 <div className="relative z-10 flex w-4 shrink-0 justify-center pt-2.5">
                   {hasItems ? (
                     <span
-                      className="size-2.5 rounded-full ring-4 ring-card"
-                      style={{
-                        backgroundColor: getSessionStatusMeta(items[0]).isCancelled
-                          ? '#e11d48'
-                          : getProgramColor(items[0].program_id),
-                      }}
+                      className={`size-2.5 rounded-full ring-4 ring-card ${
+                        getSessionStatusMeta(items[0]).isCancelled ? 'bg-destructive' : ''
+                      }`}
+                      style={
+                        getSessionStatusMeta(items[0]).isCancelled
+                          ? undefined
+                          : { backgroundColor: getProgramColor(items[0].program_id) }
+                      }
                     />
                   ) : (
                     <span className="size-1.5 rounded-full bg-border" />
@@ -885,9 +885,9 @@ export function ScheduleCalendarView({
 
   return (
     <section className="space-y-4">
-      <div className="overflow-hidden rounded-2xl border border-border bg-card">
+      <div className="overflow-hidden rounded-2xl border border-chart-2/25 bg-card">
         {/* ---- Clean Unified Calendar Header ---- */}
-        <div className="border-b border-border bg-card px-3 py-3 sm:px-4">
+        <div className="border-b border-chart-2/20 bg-gradient-to-r from-chart-2/[0.08] via-card to-primary/[0.05] px-3 py-3 sm:px-4">
           {/* Desktop single-row header */}
           <div className="hidden items-center justify-between gap-3 md:flex">
             {/* Left cluster: View by Program + Note + (Mentor) Teaching Available Time */}
@@ -988,7 +988,7 @@ export function ScheduleCalendarView({
                       onClick={() => setViewMode(item.id)}
                       className={`h-full whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                         isActive
-                          ? 'bg-background text-foreground shadow-sm'
+                          ? 'bg-chart-2 text-primary-foreground shadow-sm'
                           : 'text-muted-foreground hover:text-foreground'
                       }`}
                     >
@@ -1096,7 +1096,7 @@ export function ScheduleCalendarView({
                       onClick={() => setViewMode(item.id)}
                       className={`h-full whitespace-nowrap rounded-md px-2 text-[11px] font-medium transition-colors ${
                         isActive
-                          ? 'bg-background text-foreground shadow-sm'
+                          ? 'bg-chart-2 text-primary-foreground shadow-sm'
                           : 'text-muted-foreground hover:text-foreground'
                       }`}
                     >
@@ -1157,11 +1157,11 @@ export function ScheduleCalendarView({
             ) : viewMode === 'M' ? (
               /* ---- Monthly Calendar Table (default on Desktop & Mobile) ---- */
               <div className="w-full overflow-x-hidden">
-                <div className="grid grid-cols-7 border-b border-border bg-muted/35">
+                <div className="grid grid-cols-7 border-b border-chart-2/20 bg-chart-2/[0.05]">
                   {DAY_HEADERS_FULL.map((day, idx) => (
                     <div
                       key={day}
-                      className="py-2.5 text-center text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
+                      className="py-2.5 text-center text-xs font-semibold text-chart-2"
                     >
                       <span className="hidden sm:inline">{day}</span>
                       <span className="sm:hidden">{DAY_HEADERS_SHORT[idx]}</span>
@@ -1201,7 +1201,7 @@ export function ScheduleCalendarView({
                           <span
                             className={`inline-flex size-6 items-center justify-center rounded-full text-xs font-semibold tabular-nums sm:size-7 ${
                               isToday
-                                ? 'bg-primary text-primary-foreground'
+                                ? 'bg-chart-2 text-primary-foreground'
                                 : isCurrentMonth
                                   ? 'text-foreground'
                                   : 'text-muted-foreground/55'
@@ -1242,7 +1242,7 @@ export function ScheduleCalendarView({
                                   title={session.title}
                                   className={`block h-1.5 w-full rounded-full ${
                                     statusMeta.isCancelled
-                                      ? 'border border-dashed border-rose-500 bg-rose-500/25'
+                                      ? 'border border-dashed border-destructive bg-destructive/20'
                                       : ''
                                   }`}
                                   style={
@@ -1284,12 +1284,12 @@ export function ScheduleCalendarView({
                       }`}
                     >
                       <div className="mb-2.5 flex items-center justify-between md:flex-col md:items-start md:gap-0.5">
-                        <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        <span className="text-xs font-semibold text-chart-2">
                           {DAY_HEADERS_FULL[idx]}
                         </span>
                         <span
                           className={`inline-flex size-7 items-center justify-center rounded-full text-sm font-semibold tabular-nums ${
-                            isToday ? 'bg-primary text-primary-foreground' : 'text-foreground'
+                            isToday ? 'bg-chart-2 text-primary-foreground' : 'text-foreground'
                           }`}
                         >
                           {day.getDate()}
@@ -1395,11 +1395,11 @@ export function ScheduleCalendarView({
                     return (
                       <div key={key} className="p-4 sm:px-5">
                         <div className="mb-3 flex items-center gap-2 border-b border-border/60 pb-2">
-                          <h3 className="text-xs font-semibold uppercase tracking-wider text-foreground">
+                          <h3 className="text-xs font-semibold capitalize text-foreground">
                             {formatLongDate(group.date)}
                           </h3>
                           {isToday && (
-                            <span className="text-[11px] font-semibold text-primary">
+                            <span className="text-[11px] font-semibold text-chart-2">
                               · Hari ini
                             </span>
                           )}
@@ -1443,11 +1443,11 @@ export function ScheduleCalendarView({
                 </span>
               ))}
             <span className="inline-flex items-center gap-1">
-              <CheckCircle2 className="size-3 text-emerald-600 dark:text-emerald-400" />
+              <CheckCircle2 className="size-3 text-chart-3" />
               Lampau / Selesai
             </span>
             <span className="inline-flex items-center gap-1">
-              <Ban className="size-3 text-rose-500" />
+              <Ban className="size-3 text-destructive" />
               Dibatalkan
             </span>
           </div>
@@ -1497,7 +1497,7 @@ export function ScheduleCalendarView({
                         aria-checked={isVisible}
                         aria-label={`Tampilkan jadwal ${program.name}`}
                         onClick={() => toggleProgramVisibility(program.program_id)}
-                        className="mt-0.5 grid size-5 shrink-0 place-items-center rounded border text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="mt-0.5 grid size-5 shrink-0 place-items-center rounded border text-primary-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         style={{
                           backgroundColor: isVisible ? currentColor : 'transparent',
                           borderColor: isVisible ? currentColor : 'var(--border)',
@@ -1613,17 +1613,15 @@ export function ScheduleCalendarView({
                     key={session.id}
                     className={`overflow-hidden rounded-xl border bg-card ${
                       statusMeta.isCancelled
-                        ? 'border-dashed border-rose-300 dark:border-rose-900'
+                        ? 'border-dashed border-destructive/50'
                         : isFocused
                           ? 'border-primary/60 ring-1 ring-primary/25'
                           : 'border-border'
                     }`}
                   >
                     <div
-                      className="h-1"
-                      style={{
-                        backgroundColor: statusMeta.isCancelled ? '#e11d48' : color,
-                      }}
+                      className={`h-1 ${statusMeta.isCancelled ? 'bg-destructive' : ''}`}
+                      style={statusMeta.isCancelled ? undefined : { backgroundColor: color }}
                     />
                     <div className="space-y-3 p-4">
                       <div className="flex items-start justify-between gap-2">

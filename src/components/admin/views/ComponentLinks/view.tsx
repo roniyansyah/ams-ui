@@ -27,6 +27,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { apiService } from '@/lib/api';
+import { alertActions } from '@/store/useAlertStore';
 import { ComponentFloatingPanel } from '../ComponentToolsShared/FloatingPanel';
 
 interface ExternalLinkItem {
@@ -168,7 +169,7 @@ export default function ComponentLinksView() {
       setIsModalOpen(false);
       await fetchLinks();
     } catch (err: any) {
-      alert(err?.response?.data?.message || err?.message || 'Gagal menyimpan external link.');
+      alertActions.error('Gagal menyimpan tautan', err?.response?.data?.message || err?.message || 'Gagal menyimpan external link.');
     } finally {
       setIsSubmitting(false);
     }
